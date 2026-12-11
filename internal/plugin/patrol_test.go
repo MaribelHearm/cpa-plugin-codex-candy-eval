@@ -59,19 +59,22 @@ patrol:
   busy_interval: 15m
   daily_budget_usd: 0.5
   price_multiplier: 0.05
+  price_multipliers:
+    - {match: "probe-s013*", multiplier: 0.21}
   main: ["codex:apikey:f8aa*"]
   probes: ["probe"]
   telegram: {bot_token: "123:abc", chat_id: "42"}
 `))
 	if err != nil || !c.Enabled || c.IdleInterval != 2*time.Hour || c.BusyInterval != 15*time.Minute || c.DailyBudgetUSD != 0.5 ||
-		c.PriceMultiplier != 0.05 || c.Main[0] != "codex:apikey:f8aa*" || c.telegramToken != "123:abc" || c.TelegramChatID != "42" ||
+		c.PriceMultiplier != 0.05 || c.multiplierFor(credential{Prefix: "probe-s013-keyrelay"}) != 0.21 || c.multiplierFor(credential{ID: "x"}) != 0.05 ||
+		c.Main[0] != "codex:apikey:f8aa*" || c.telegramToken != "123:abc" || c.TelegramChatID != "42" ||
 		c.Model != "gpt-6-astra" || c.Effort != "high" || c.MaxOutputTokens != 6000 {
 		t.Fatalf("config %+v err %v", c, err)
 	}
 	if raw, _ := json.Marshal(c); strings.Contains(string(raw), "123:abc") {
 		t.Fatal("status JSON must not carry the bot token")
 	}
-	for _, bad := range []string{"patrol: {busy_interval: 1m}", "patrol: {attempts: 9}", "patrol: {effort: max2}", "patrol: {daily_budget_usd: -1}", "patrol: ["} {
+	for _, bad := range []string{"patrol: {price_multipliers: [{multiplier: 1}]}", "patrol: {busy_interval: 1m}", "patrol: {attempts: 9}", "patrol: {effort: max2}", "patrol: {daily_budget_usd: -1}", "patrol: ["} {
 		if _, err := parsePatrolConfig([]byte(bad)); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
@@ -117,9 +120,9 @@ func TestUsageObserverCountsOnlyRealTraffic(t *testing.T) {
 	patrolNow = func() time.Time { return now }
 	t.Cleanup(func() { patrolNow = time.Now })
 	for _, r := range []map[string]any{
-		{"AuthID": "a", "APIKey": "", "SessionID": "x", "RequestedAt": now},                          // the plugin's own call
+		{"AuthID": "a", "APIKey": "", "SessionID": "x", "RequestedAt": now},                       // the plugin's own call
 		{"AuthID": "a", "APIKey": "k", "SessionID": probeSessionPrefix + "1", "RequestedAt": now}, // a probe
-		{"AuthID": "b", "APIKey": "k", "SessionID": "s", "RequestedAt": now.Add(-time.Minute)},       // real traffic
+		{"AuthID": "b", "APIKey": "k", "SessionID": "s", "RequestedAt": now.Add(-time.Minute)},    // real traffic
 	} {
 		raw, _ := json.Marshal(r)
 		handleUsage(raw)

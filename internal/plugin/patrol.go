@@ -43,13 +43,15 @@ type patrolConfig struct {
 	InputUSDPerM    float64       `json:"input_usd_per_m"`
 	OutputUSDPerM   float64       `json:"output_usd_per_m"`
 	// PriceMultiplier scales the list prices to what the channel charges (e.g. 0.05 for a 5% group).
-	PriceMultiplier float64       `json:"price_multiplier"`
-	Main            []string      `json:"main"`
-	Probes          []string      `json:"probes"`
-	UserAgent       string        `json:"user_agent"`
-	AlertCooldown   time.Duration `json:"alert_cooldown"`
-	TelegramChatID  string        `json:"telegram_chat_id,omitempty"`
-	telegramToken   string
+	PriceMultiplier float64 `json:"price_multiplier"`
+	// PriceMultipliers override PriceMultiplier per credential; the first matching entry wins.
+	PriceMultipliers []priceMultiplier `json:"price_multipliers,omitempty"`
+	Main             []string          `json:"main"`
+	Probes           []string          `json:"probes"`
+	UserAgent        string            `json:"user_agent"`
+	AlertCooldown    time.Duration     `json:"alert_cooldown"`
+	TelegramChatID   string            `json:"telegram_chat_id,omitempty"`
+	telegramToken    string
 }
 
 func defaultPatrolConfig() patrolConfig {
@@ -62,27 +64,45 @@ func defaultPatrolConfig() patrolConfig {
 	}
 }
 
+// priceMultiplier sets the price multiplier of the credentials Match selects (ID, name, group or
+// prefix; path.Match patterns).
+type priceMultiplier struct {
+	Match      string  `json:"match" yaml:"match"`
+	Multiplier float64 `json:"multiplier" yaml:"multiplier"`
+}
+
+// multiplierFor returns the price multiplier of auth.
+func (c patrolConfig) multiplierFor(auth credential) float64 {
+	for _, p := range c.PriceMultipliers {
+		if matchesCredential(auth, []string{p.Match}) {
+			return p.Multiplier
+		}
+	}
+	return c.PriceMultiplier
+}
+
 // pluginConfigYAML is this plugin's block under plugins.configs in CPA's config.yaml.
 type pluginConfigYAML struct {
 	Patrol struct {
-		Enabled         *bool    `yaml:"enabled"`
-		Model           string   `yaml:"model"`
-		Effort          string   `yaml:"effort"`
-		IdleInterval    string   `yaml:"idle_interval"`
-		BusyInterval    string   `yaml:"busy_interval"`
-		BusyWindow      string   `yaml:"busy_window"`
-		Timeout         string   `yaml:"timeout"`
-		MaxOutputTokens int      `yaml:"max_output_tokens"`
-		Attempts        int      `yaml:"attempts"`
-		DailyBudgetUSD  *float64 `yaml:"daily_budget_usd"`
-		InputUSDPerM    *float64 `yaml:"input_usd_per_m"`
-		OutputUSDPerM   *float64 `yaml:"output_usd_per_m"`
-		PriceMultiplier *float64 `yaml:"price_multiplier"`
-		Main            []string `yaml:"main"`
-		Probes          []string `yaml:"probes"`
-		UserAgent       string   `yaml:"user_agent"`
-		AlertCooldown   string   `yaml:"alert_cooldown"`
-		Telegram        struct {
+		Enabled          *bool             `yaml:"enabled"`
+		Model            string            `yaml:"model"`
+		Effort           string            `yaml:"effort"`
+		IdleInterval     string            `yaml:"idle_interval"`
+		BusyInterval     string            `yaml:"busy_interval"`
+		BusyWindow       string            `yaml:"busy_window"`
+		Timeout          string            `yaml:"timeout"`
+		MaxOutputTokens  int               `yaml:"max_output_tokens"`
+		Attempts         int               `yaml:"attempts"`
+		DailyBudgetUSD   *float64          `yaml:"daily_budget_usd"`
+		InputUSDPerM     *float64          `yaml:"input_usd_per_m"`
+		OutputUSDPerM    *float64          `yaml:"output_usd_per_m"`
+		PriceMultiplier  *float64          `yaml:"price_multiplier"`
+		PriceMultipliers []priceMultiplier `yaml:"price_multipliers"`
+		Main             []string          `yaml:"main"`
+		Probes           []string          `yaml:"probes"`
+		UserAgent        string            `yaml:"user_agent"`
+		AlertCooldown    string            `yaml:"alert_cooldown"`
+		Telegram         struct {
 			BotToken string `yaml:"bot_token"`
 			ChatID   string `yaml:"chat_id"`
 		} `yaml:"telegram"`
@@ -157,6 +177,12 @@ func parsePatrolConfig(raw []byte) (patrolConfig, error) {
 		}
 		*f.into = *f.v
 	}
+	for _, m := range p.PriceMultipliers {
+		if strings.TrimSpace(m.Match) == "" || m.Multiplier < 0 || math.IsNaN(m.Multiplier) || math.IsInf(m.Multiplier, 0) {
+			return c, errors.New("patrol.price_multipliers 每项须有 match 和非负的 multiplier")
+		}
+	}
+	c.PriceMultipliers = p.PriceMultipliers
 	c.Main, c.Probes = p.Main, p.Probes
 	if p.UserAgent != "" {
 		c.UserAgent = p.UserAgent
@@ -167,16 +193,16 @@ func parsePatrolConfig(raw []byte) (patrolConfig, error) {
 
 // patrolState is persisted next to the records.
 type patrolState struct {
-	Day           string               `json:"day"`
-	SpentUSD      float64              `json:"spent_usd"`
-	BudgetHitDay  string               `json:"budget_hit_day,omitempty"`
-	LastIdleRun   time.Time            `json:"last_idle_run,omitzero"`
-	LastBusyRun   map[string]time.Time `json:"last_busy_run"`
-	LastAlert     map[string]time.Time `json:"last_alert"`
-	LastTraffic   map[string]time.Time `json:"last_traffic"`
-	Rounds        []patrolRound        `json:"rounds"`
-	Configured    []credential         `json:"configured_credentials,omitempty"`
-	LastError     string               `json:"last_error,omitempty"`
+	Day          string               `json:"day"`
+	SpentUSD     float64              `json:"spent_usd"`
+	BudgetHitDay string               `json:"budget_hit_day,omitempty"`
+	LastIdleRun  time.Time            `json:"last_idle_run,omitzero"`
+	LastBusyRun  map[string]time.Time `json:"last_busy_run"`
+	LastAlert    map[string]time.Time `json:"last_alert"`
+	LastTraffic  map[string]time.Time `json:"last_traffic"`
+	Rounds       []patrolRound        `json:"rounds"`
+	Configured   []credential         `json:"configured_credentials,omitempty"`
+	LastError    string               `json:"last_error,omitempty"`
 }
 
 type patrolRound struct {
@@ -322,7 +348,7 @@ func handleUsage(raw []byte) {
 func matchesCredential(auth credential, patterns []string) bool {
 	for _, pattern := range patterns {
 		pattern = strings.TrimSpace(pattern)
-		for _, value := range []string{auth.ID, auth.Name, auth.ProviderName, auth.Email} {
+		for _, value := range []string{auth.ID, auth.Name, auth.ProviderName, auth.Email, auth.Prefix} {
 			if value == "" {
 				continue
 			}
@@ -364,15 +390,16 @@ func budgetLeftLocked(now time.Time, c patrolConfig) bool {
 	return c.DailyBudgetUSD <= 0 || patrol.SpentUSD < c.DailyBudgetUSD
 }
 
-// roundCost estimates a round: reported usage at the configured prices, plus the full output cap for
-// every attempt that reported nothing (the upstream may still finish and bill it).
-func roundCost(r fingerprintRecord, c patrolConfig) float64 {
+// roundCost estimates a round on a credential priced at multiplier: reported usage at the list
+// prices, plus the full output cap for every attempt that reported nothing (the upstream may still
+// finish and bill it).
+func roundCost(r fingerprintRecord, c patrolConfig, multiplier float64) float64 {
 	cost := 0.0
 	for _, s := range r.Samples {
 		cost += float64(s.Usage.InputTokens)*c.InputUSDPerM/1e6 + float64(s.Usage.OutputTokens)*c.OutputUSDPerM/1e6
 		cost += float64(s.Unmetered) * (500*c.InputUSDPerM/1e6 + float64(c.MaxOutputTokens)*c.OutputUSDPerM/1e6)
 	}
-	return cost * c.PriceMultiplier
+	return cost * multiplier
 }
 
 func patrolLoop(ctx context.Context) {
@@ -470,7 +497,7 @@ func patrolRun(ctx context.Context, auth credential, lane string, c patrolConfig
 		Timeout: c.Timeout, Attempts: c.Attempts, UserAgent: c.UserAgent, Source: "patrol-" + lane,
 	}, p)
 	round := patrolRound{Time: r.Time, Credential: auth.ID, Name: auth.Name, Group: auth.ProviderName, Lane: lane, Status: r.Status,
-		Verdicts: r.Verdicts, Others: r.Others, CostUSD: roundCost(r, c)}
+		Verdicts: r.Verdicts, Others: r.Others, CostUSD: roundCost(r, c, c.multiplierFor(auth))}
 	if r.Attribution != nil {
 		round.Prediction = r.Attribution.PredictionName
 	}
