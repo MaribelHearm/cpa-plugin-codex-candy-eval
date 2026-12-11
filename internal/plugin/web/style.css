@@ -399,3 +399,12 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
   .spin, #refresh[aria-busy="true"] .icon { animation: none; }
   .page-navigation button, .mark-hit, .copy-btn, .chev, .credential .name, .switch > input, .switch > input::before { transition: none; }
 }
+
+/* Fingerprint patrol */
+.patrol-card { display: grid; gap: 6px; }
+.patrol-card .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.patrol-line { white-space: normal; }
+.patrol-table { overflow-x: auto; }
+.patrol-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.patrol-table th, .patrol-table td { padding: 4px 8px; text-align: left; border-top: 1px solid var(--control-line); white-space: nowrap; }
+.patrol-table th { color: var(--muted); font-weight: 600; }

@@ -584,6 +584,7 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   run(`var statusServer = ${JSON.stringify(validState)}, statusCalls = [];
     api = async (path, options = {}) => {
       if (path.endsWith('/state')) return JSON.parse(JSON.stringify(statusServer));
+      if (path.endsWith('/patrol')) return {config: {}, rounds: []};
       statusCalls.push([path, options.method, options.body]);
       if (!options.body.disabled) throw new Error('Denied');
       statusServer.credentials[0].disabled = true;
@@ -596,7 +597,7 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   await run(`setCredentialField('valid-state', 'disabled', false)`);
   assert.equal(run(`credentials[0].disabled`), true, 'a rejected change must reload the CPA state');
   assert(element('flash .notice-message').textContent.includes('保存凭证设置失败：Denied'));
-  run(`let finishStatus; api = (path) => path.endsWith('/state') ? Promise.resolve(JSON.parse(JSON.stringify(statusServer)))
+  run(`let finishStatus; api = (path) => path.endsWith('/patrol') ? Promise.resolve({config: {}, rounds: []}) : path.endsWith('/state') ? Promise.resolve(JSON.parse(JSON.stringify(statusServer)))
     : new Promise(resolve => { finishStatus = () => { statusServer.credentials[0].disabled = false; resolve({status:'ok'}); }; })`);
   const enabling = run(`setCredentialField('valid-state', 'disabled', false)`);
   assert.equal(run(`pending`), false, 'switching one credential must not lock the page');

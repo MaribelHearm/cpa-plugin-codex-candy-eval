@@ -167,6 +167,13 @@ async function load({ refresh = false } = {}) {
     }
     const data = await api(BASE + "/state", { signal: controller.signal });
     if (controller.signal.aborted) return;
+    try {
+      patrolStatus = await api(BASE + "/patrol", { signal: controller.signal });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof AuthError) throw err;
+      patrolStatus = null;
+    }
     credentials = stateCredentials(data);
     pruneCredentialCatalog();
     storageError = data.storage_error || "";
