@@ -8,8 +8,10 @@ import (
 // probeSessionPrefix marks the plugin's own requests, so its usage observer never counts them as traffic.
 const probeSessionPrefix = "candy-probe-"
 
-// defaultProbeUserAgent is the User-Agent of the workbench, the client behind the real traffic.
-const defaultProbeUserAgent = "v2-gateway/0.0.0"
+// defaultProbeUserAgent marks probes in CPA's usage records, so usage statistics can tell them from
+// real traffic. CPA rewrites the outbound User-Agent of each AIHub group anyway, so the upstream sees the
+// same client for probes and real requests.
+const defaultProbeUserAgent = "candy-probe/" + pluginVersion
 
 // probeTurn builds a small Responses request shaped like the real traffic (/v1/responses, a reasoning
 // effort, streamed, not stored), so a channel that treats requests by endpoint or effort answers a probe
