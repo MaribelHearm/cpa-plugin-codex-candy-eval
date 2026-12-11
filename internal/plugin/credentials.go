@@ -24,13 +24,13 @@ type credential struct {
 	BaseURL      string `json:"base_url,omitempty"`
 	ProviderName string `json:"provider_name,omitempty"`
 	// Prefix is the CPA model prefix of a config credential; it is then only routed "<prefix>/<model>".
-	Prefix       string `json:"prefix,omitempty"`
-	Email        string `json:"email,omitempty"`
-	PlanType     string `json:"plan_type,omitempty"`
-	Priority     int    `json:"priority"`
-	Disabled     bool   `json:"disabled"`
-	SIWCBound    bool   `json:"siwc_bound"`
-	UseSIWC      bool   `json:"use_siwc"`
+	Prefix    string `json:"prefix,omitempty"`
+	Email     string `json:"email,omitempty"`
+	PlanType  string `json:"plan_type,omitempty"`
+	Priority  int    `json:"priority"`
+	Disabled  bool   `json:"disabled"`
+	SIWCBound bool   `json:"siwc_bound"`
+	UseSIWC   bool   `json:"use_siwc"`
 	// CPA marks enabled credentials unavailable while they cool down, e.g. after exhausting quota.
 	Unavailable    bool      `json:"unavailable,omitempty"`
 	StatusMessage  string    `json:"status_message,omitempty"`

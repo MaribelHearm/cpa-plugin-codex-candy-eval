@@ -167,6 +167,8 @@ func validEffort(effort string) bool {
 func runFingerprint(ctx context.Context, auth credential, opts fingerprintOptions, p *progress) (r fingerprintRecord) {
 	opts = opts.withDefaults()
 	started := time.Now()
+	endProbeWindow := openProbeWindow(auth.ID)
+	defer endProbeWindow()
 	r = fingerprintRecord{record: newRecord(opts.Model, started), DetectorRevision: fingerprint.Revision, BankBuiltAt: fingerprint.BankBuiltAt,
 		Concurrency: opts.Concurrency, Style: opts.Style, Effort: opts.Effort, Source: opts.Source}
 	defer func() {

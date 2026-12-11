@@ -317,6 +317,51 @@ func configurePatrol(configYAML []byte) {
 	mu.Unlock()
 }
 
+// probeWindows holds, per credential, when its probe rounds ran, so the usage observer can skip the
+// usage they cause: probes carry no marker a channel could see. Guarded by mu.
+var probeWindows = map[string]*probeWindow{}
+
+type probeWindow struct {
+	active      int
+	start, last time.Time
+}
+
+// probeGrace covers usage records that arrive after a round ends.
+const probeGrace = time.Minute
+
+// openProbeWindow marks a probe round on authID as running and returns the function that ends it.
+func openProbeWindow(authID string) func() {
+	mu.Lock()
+	w := probeWindows[authID]
+	if w == nil {
+		w = &probeWindow{}
+		probeWindows[authID] = w
+	}
+	if w.active == 0 {
+		w.start = patrolNow()
+	}
+	w.active++
+	mu.Unlock()
+	return func() {
+		mu.Lock()
+		w.active--
+		w.last = patrolNow()
+		mu.Unlock()
+	}
+}
+
+// probeUsageLocked reports whether usage on authID at time at may come from a probe round.
+func probeUsageLocked(authID string, at time.Time) bool {
+	w := probeWindows[authID]
+	if w == nil {
+		return false
+	}
+	if w.active > 0 {
+		return !at.Before(w.start.Add(-probeGrace))
+	}
+	return !at.Before(w.start.Add(-probeGrace)) && !at.After(w.last.Add(probeGrace))
+}
+
 // usageRecord holds the fields of CPA's usage record the patrol reads.
 type usageRecord struct {
 	AuthID      string
@@ -327,10 +372,11 @@ type usageRecord struct {
 }
 
 // handleUsage notes real traffic on each credential. Requests the plugin sends itself come through the
-// host without a client API key and with the probe session prefix; neither counts.
+// host without a client API key, and fall inside a probe window of their credential; neither counts.
+// Real traffic during a probe round is missed too, which only delays the busy lane by one round.
 func handleUsage(raw []byte) {
 	var r usageRecord
-	if json.Unmarshal(raw, &r) != nil || r.AuthID == "" || strings.TrimSpace(r.APIKey) == "" || strings.HasPrefix(r.SessionID, probeSessionPrefix) {
+	if json.Unmarshal(raw, &r) != nil || r.AuthID == "" || strings.TrimSpace(r.APIKey) == "" {
 		return
 	}
 	at := r.RequestedAt
@@ -338,11 +384,14 @@ func handleUsage(raw []byte) {
 		at = patrolNow()
 	}
 	mu.Lock()
+	defer mu.Unlock()
 	loadPatrolLocked()
+	if probeUsageLocked(r.AuthID, at) {
+		return
+	}
 	if at.After(patrol.LastTraffic[r.AuthID]) {
 		patrol.LastTraffic[r.AuthID] = at
 	}
-	mu.Unlock()
 }
 
 func matchesCredential(auth credential, patterns []string) bool {

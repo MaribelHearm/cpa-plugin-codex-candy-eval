@@ -5,19 +5,16 @@ import (
 	"strings"
 )
 
-// probeSessionPrefix marks the plugin's own requests, so its usage observer never counts them as traffic.
-const probeSessionPrefix = "candy-probe-"
-
-// defaultProbeUserAgent marks probes in CPA's usage records, so usage statistics can tell them from
-// real traffic. CPA rewrites the outbound User-Agent of each AIHub group anyway, so the upstream sees the
-// same client for probes and real requests.
-const defaultProbeUserAgent = "candy-probe/" + pluginVersion
+// defaultProbeUserAgent is the real traffic's client User-Agent with a short opaque suffix. Probes must
+// not stand out to a channel that might treat them specially; the suffix only lets CPA's usage records
+// tell them from real requests. Nothing else in a probe marks it: its session ID is a plain UUID.
+const defaultProbeUserAgent = "pi/1.5.2 (linux; node/v22.23.1; x64) yv2"
 
 // probeTurn builds a small Responses request shaped like the real traffic (/v1/responses, a reasoning
 // effort, streamed, not stored), so a channel that treats requests by endpoint or effort answers a probe
 // as it answers real use. Unlike codexTurn it carries no Codex context: the prompt is the whole input.
 func probeTurn(model, effort, prompt string, maxOutput int, userAgent string) (map[string]any, http.Header) {
-	session := probeSessionPrefix + uuidV7().String()
+	session := uuidV7().String()
 	body := map[string]any{
 		"model": model,
 		"input": []map[string]any{{

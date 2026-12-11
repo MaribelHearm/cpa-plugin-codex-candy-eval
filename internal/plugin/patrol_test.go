@@ -99,7 +99,8 @@ func TestProbeShapeVerdictsAndPrefix(t *testing.T) {
 		t.Fatalf("sent %d requests", len(*sent))
 	}
 	for _, s := range *sent {
-		if s.Model != "probe-s109/gpt-6-astra" || s.BodyModel != s.Model || s.UserAgent != defaultProbeUserAgent || !strings.HasPrefix(s.Session, probeSessionPrefix) ||
+		if s.Model != "probe-s109/gpt-6-astra" || s.BodyModel != s.Model || s.UserAgent != defaultProbeUserAgent || !strings.HasPrefix(s.UserAgent, "pi/") ||
+			len(s.Session) != 36 || strings.Contains(s.Session, "probe") ||
 			s.Body["prompt_cache_key"] != s.Session || s.Body["store"] != false {
 			t.Fatalf("request %+v", s)
 		}
@@ -118,17 +119,28 @@ func TestUsageObserverCountsOnlyRealTraffic(t *testing.T) {
 	setupTest(t)
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 	patrolNow = func() time.Time { return now }
-	t.Cleanup(func() { patrolNow = time.Now })
+	t.Cleanup(func() { patrolNow = time.Now; probeWindows = map[string]*probeWindow{} })
+	end := openProbeWindow("a")
 	for _, r := range []map[string]any{
-		{"AuthID": "a", "APIKey": "", "SessionID": "x", "RequestedAt": now},                       // the plugin's own call
-		{"AuthID": "a", "APIKey": "k", "SessionID": probeSessionPrefix + "1", "RequestedAt": now}, // a probe
-		{"AuthID": "b", "APIKey": "k", "SessionID": "s", "RequestedAt": now.Add(-time.Minute)},    // real traffic
+		{"AuthID": "a", "APIKey": "", "SessionID": "x", "RequestedAt": now},                    // the plugin's own call, no client key
+		{"AuthID": "a", "APIKey": "k", "SessionID": "y", "RequestedAt": now},                   // usage on a credential being probed
+		{"AuthID": "b", "APIKey": "k", "SessionID": "s", "RequestedAt": now.Add(-time.Minute)}, // real traffic
 	} {
 		raw, _ := json.Marshal(r)
 		handleUsage(raw)
 	}
 	if _, ok := patrol.LastTraffic["a"]; ok || !patrol.LastTraffic["b"].Equal(now.Add(-time.Minute)) {
 		t.Fatalf("traffic %+v", patrol.LastTraffic)
+	}
+	end()
+	// Within the grace period after the round, usage still counts as the probe's; later it is traffic.
+	for _, step := range []time.Duration{30 * time.Second, 2 * time.Minute} {
+		now = now.Add(step)
+		raw, _ := json.Marshal(map[string]any{"AuthID": "a", "APIKey": "k", "SessionID": "z", "RequestedAt": now})
+		handleUsage(raw)
+	}
+	if !patrol.LastTraffic["a"].Equal(now) {
+		t.Fatalf("traffic after the probe window: %+v", patrol.LastTraffic)
 	}
 }
 
