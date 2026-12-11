@@ -18,6 +18,13 @@ const (
 	fingerprintMaxText           = 64000
 )
 
+// Request styles: workbench sends the bare challenge like the real traffic; codex wraps it in a new
+// Codex CLI thread (tools and base instructions, about 30k input tokens).
+const (
+	styleWorkbench = "workbench"
+	styleCodex     = "codex"
+)
+
 var fingerprintAliases = map[string]string{
 	"gpt-6.1-sol":    "gpt-6-astra",
 	"deepseek-flash": "deepseek-v4.1-flash-1017",
@@ -34,19 +41,32 @@ func fingerprintModelID(model string) string {
 
 type fingerprintSample struct {
 	fingerprint.Challenge
-	Attempts int    `json:"attempts,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Parsed   int    `json:"parsed_numbers"`
-	Valid    bool   `json:"accepted"`
+	Attempts int                  `json:"attempts,omitempty"`
+	Text     string               `json:"text,omitempty"`
+	Error    string               `json:"error,omitempty"`
+	Parsed   int                  `json:"parsed_numbers"`
+	Valid    bool                 `json:"accepted"`
+	Verdict  *fingerprint.Verdict `json:"verdict,omitempty"`
+	Usage    usage                `json:"usage"`
+	// Unmetered counts attempts that ended without a usage report.
+	Unmetered int `json:"unmetered,omitempty"`
 }
 
 type fingerprintRecord struct {
 	record
 	DetectorRevision string                   `json:"detector_revision"`
+	BankBuiltAt      string                   `json:"bank_built_at,omitempty"`
 	Concurrency      int                      `json:"concurrency,omitempty"`
+	Style            string                   `json:"style,omitempty"`
+	Effort           string                   `json:"effort,omitempty"`
+	Source           string                   `json:"source,omitempty"`
 	Samples          []fingerprintSample      `json:"samples"`
 	Attribution      *fingerprint.Attribution `json:"attribution,omitempty"`
+	// Verdicts lists each sample's verdict kind in order (match, close, other, not_model, invalid), so
+	// summaries show per-request mixing without the samples.
+	Verdicts []string `json:"verdicts,omitempty"`
+	// Others names the model each "other" verdict points to, in order.
+	Others []string `json:"others,omitempty"`
 }
 
 func (r fingerprintRecord) summary() fingerprintRecord {
@@ -61,7 +81,47 @@ func (r fingerprintRecord) summary() fingerprintRecord {
 
 type fingerprintRunRequest struct {
 	runRequest
-	Concurrency int `json:"concurrency"`
+	Concurrency int    `json:"concurrency"`
+	Style       string `json:"style"`
+	Effort      string `json:"effort"`
+}
+
+// fingerprintOptions shape one detection round.
+type fingerprintOptions struct {
+	Model           string
+	Style           string
+	Effort          string
+	Concurrency     int
+	MaxOutputTokens int
+	Timeout         time.Duration
+	Attempts        int
+	UserAgent       string
+	Source          string
+}
+
+func (o fingerprintOptions) withDefaults() fingerprintOptions {
+	if o.Style == "" {
+		o.Style = styleWorkbench
+	}
+	if o.Style == styleWorkbench && o.Effort == "" {
+		o.Effort = "high"
+	}
+	if o.Concurrency == 0 {
+		o.Concurrency = fingerprint.ChallengeCount
+	}
+	if o.MaxOutputTokens == 0 && o.Style == styleWorkbench {
+		o.MaxOutputTokens = 6000
+	}
+	if o.Timeout == 0 {
+		o.Timeout = challengeTimeout
+	}
+	if o.Attempts == 0 {
+		o.Attempts = modelAttempts
+	}
+	if o.Source == "" {
+		o.Source = "manual"
+	}
+	return o
 }
 
 var fingerprintSlots = make(chan struct{}, fingerprintGlobalConcurrency)
@@ -81,16 +141,34 @@ func fingerprintRunResponse(body []byte) managementResponse {
 	if req.Concurrency < 1 || req.Concurrency > fingerprint.ChallengeCount {
 		return jsonError(http.StatusBadRequest, fmt.Sprintf("每凭证并发须为 1–%d", fingerprint.ChallengeCount))
 	}
+	if req.Style != "" && req.Style != styleWorkbench && req.Style != styleCodex {
+		return jsonError(http.StatusBadRequest, "未知请求样式")
+	}
+	if !validEffort(req.Effort) {
+		return jsonError(http.StatusBadRequest, "未知推理强度")
+	}
+	opts := fingerprintOptions{Model: req.Model, Style: req.Style, Effort: req.Effort, Concurrency: req.Concurrency, UserAgent: patrolUserAgent()}.withDefaults()
 	return startRuns("fingerprint", req.runRequest, fingerprint.ChallengeCount,
 		func(id string) {
-			records.Fingerprints.add(id, fingerprintRecord{record: skippedRecord(req.Model), DetectorRevision: fingerprint.Revision})
+			records.Fingerprints.add(id, fingerprintRecord{record: skippedRecord(req.Model), DetectorRevision: fingerprint.Revision, BankBuiltAt: fingerprint.BankBuiltAt})
 		},
-		func(ctx context.Context, auth credential, p *progress) { runFingerprint(ctx, auth, req, p) })
+		func(ctx context.Context, auth credential, p *progress) { runFingerprint(ctx, auth, opts, p) })
 }
 
-func runFingerprint(ctx context.Context, auth credential, req fingerprintRunRequest, p *progress) {
+func validEffort(effort string) bool {
+	switch effort {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+		return true
+	}
+	return false
+}
+
+// runFingerprint runs one detection round on auth, stores its record and returns it.
+func runFingerprint(ctx context.Context, auth credential, opts fingerprintOptions, p *progress) (r fingerprintRecord) {
+	opts = opts.withDefaults()
 	started := time.Now()
-	r := fingerprintRecord{record: newRecord(req.Model, started), DetectorRevision: fingerprint.Revision, Concurrency: req.Concurrency}
+	r = fingerprintRecord{record: newRecord(opts.Model, started), DetectorRevision: fingerprint.Revision, BankBuiltAt: fingerprint.BankBuiltAt,
+		Concurrency: opts.Concurrency, Style: opts.Style, Effort: opts.Effort, Source: opts.Source}
 	defer func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -112,7 +190,7 @@ func runFingerprint(ctx context.Context, auth credential, req fingerprintRunRequ
 	close(jobs)
 	var collected [fingerprint.ChallengeCount]collectedFingerprint
 	var workers sync.WaitGroup
-	for range req.Concurrency {
+	for range opts.Concurrency {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
@@ -122,7 +200,7 @@ func runFingerprint(ctx context.Context, auth credential, req fingerprintRunRequ
 				case <-ctx.Done():
 					return
 				}
-				result := collectFingerprintSample(ctx, auth, req.Model, challenges[i])
+				result := collectFingerprintSample(ctx, auth, opts, challenges[i])
 				<-fingerprintSlots
 				collected[i] = result
 				if result.finished {
@@ -135,13 +213,25 @@ func runFingerprint(ctx context.Context, auth credential, req fingerprintRunRequ
 	}
 	workers.Wait()
 
+	expected := fingerprintModelID(opts.Model)
 	var replies []fingerprint.Reply
 	for _, result := range collected {
-		if result.sample.Attempts > 0 {
-			r.Samples = append(r.Samples, result.sample)
-			replies = append(replies, result.reply)
-			r.usage.add(result.usage)
+		if result.sample.Attempts == 0 {
+			continue
 		}
+		if result.reply.Valid() {
+			v := fingerprint.Judge(result.reply, expected)
+			result.sample.Verdict = &v
+			r.Verdicts = append(r.Verdicts, v.Kind)
+			if v.Kind == "other" {
+				r.Others = append(r.Others, v.Top)
+			}
+		} else {
+			r.Verdicts = append(r.Verdicts, "invalid")
+		}
+		r.Samples = append(r.Samples, result.sample)
+		replies = append(replies, result.reply)
+		r.usage.add(result.sample.Usage)
 	}
 	r.Attribution = fingerprint.Analyze(replies)
 	switch {
@@ -155,19 +245,19 @@ func runFingerprint(ctx context.Context, auth credential, req fingerprintRunRequ
 	default:
 		r.Status = "completed"
 	}
+	return r
 }
 
 type collectedFingerprint struct {
 	sample   fingerprintSample
 	reply    fingerprint.Reply
-	usage    usage
 	finished bool
 }
 
-func collectFingerprintSample(ctx context.Context, auth credential, model string, challenge fingerprint.Challenge) collectedFingerprint {
+func collectFingerprintSample(ctx context.Context, auth credential, opts fingerprintOptions, challenge fingerprint.Challenge) collectedFingerprint {
 	empty := fingerprint.Prepare("", challenge.ExpectedCount)
 	reply := empty
-	out, attempts, err := askCodex(ctx, auth, model, "", challenge.Instructions, challenge.Prompt, challengeTimeout, func(answer string) error {
+	accept := func(answer string) error {
 		if len(answer) > fingerprintMaxText {
 			reply = empty
 			return errors.New("回答过长")
@@ -177,10 +267,23 @@ func collectFingerprintSample(ctx context.Context, auth credential, model string
 			return errors.New("有效数字不足")
 		}
 		return nil
-	})
-	sample := fingerprintSample{Challenge: challenge, Attempts: attempts, Text: reply.Text, Parsed: reply.Count(), Valid: reply.Valid()}
+	}
+	var out modelResponse
+	var attempts int
+	var err error
+	if opts.Style == styleCodex {
+		out, attempts, err = askWith(ctx, auth, opts.Model, opts.Timeout, opts.Attempts, accept, func(routed string) (any, http.Header) {
+			return codexTurn(auth.ID, routed, opts.Effort, challenge.Instructions, challenge.Prompt)
+		})
+	} else {
+		out, attempts, err = askWith(ctx, auth, opts.Model, opts.Timeout, opts.Attempts, accept, func(routed string) (any, http.Header) {
+			return probeTurn(routed, opts.Effort, challenge.Prompt, opts.MaxOutputTokens, opts.UserAgent)
+		})
+	}
+	sample := fingerprintSample{Challenge: challenge, Attempts: attempts, Text: reply.Text, Parsed: reply.Count(), Valid: reply.Valid(),
+		Usage: out.usage, Unmetered: out.Unmetered}
 	if err != nil {
 		sample.Error = truncate(err.Error(), 500)
 	}
-	return collectedFingerprint{sample: sample, reply: reply, usage: out.usage, finished: !errors.Is(err, context.Canceled)}
+	return collectedFingerprint{sample: sample, reply: reply, finished: !errors.Is(err, context.Canceled)}
 }

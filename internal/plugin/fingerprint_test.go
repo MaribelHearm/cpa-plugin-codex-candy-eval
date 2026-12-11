@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,7 +24,9 @@ func fingerprintTestHost(t *testing.T, answer func() (string, int)) {
 			return nil, fmt.Errorf("unexpected %s", method)
 		}
 		body, prompt := sentTurn(payload)
-		if body["reasoning"].(map[string]any)["effort"] != nil || !strings.Contains(prompt, "355") {
+		// The default workbench style: bare prompt, high effort, capped output, not stored.
+		if body["reasoning"].(map[string]any)["effort"] != "high" || body["max_output_tokens"] != float64(6000) || body["store"] != false ||
+			!strings.Contains(prompt, "355") || len(body["input"].([]any)) != 1 {
 			t.Error("unexpected challenge parameters")
 		}
 		text, status := answer()
@@ -65,7 +66,7 @@ func TestFingerprintRunAndPersistence(t *testing.T) {
 	loadState()
 	history := records.Fingerprints["a"]
 	if len(history) != 1 || history[0].usage != r.usage || history[0].DetectorRevision != r.DetectorRevision ||
-		!slices.Equal(history[0].Samples, r.Samples) || history[0].Attribution == nil || history[0].Attribution.Prediction != r.Attribution.Prediction {
+		!sameJSON(history[0].Samples, r.Samples) || history[0].Attribution == nil || history[0].Attribution.Prediction != r.Attribution.Prediction {
 		t.Fatalf("history did not survive reload: %+v", history)
 	}
 	if summary := r.summary(); summary.Samples != nil || summary.Attribution.Results != nil || summary.Attribution.Prediction != r.Attribution.Prediction || len(r.Samples) != 3 {
@@ -222,4 +223,10 @@ func TestFingerprintConcurrency(t *testing.T) {
 			}
 		})
 	}
+}
+
+func sameJSON(a, b any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
 }

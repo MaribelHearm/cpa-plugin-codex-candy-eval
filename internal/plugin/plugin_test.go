@@ -24,8 +24,16 @@ func setupTest(t *testing.T) {
 	previousLoadError, previousStorageError := stateLoadError, storageError
 	previousRecords, previousRunning, previousInspections := records, running, inspections
 	previousRunCtx, previousStopRuns, previousRetryDelay := runCtx, stopRuns, retryDelay
+	previousPatrolPath, previousPatrolCfg, previousPatrol, previousPatrolLoaded := patrolPath, patrolCfg, patrol, patrolLoaded
 	t.Cleanup(func() {
+		mu.Lock()
+		if patrolStop != nil {
+			patrolStop()
+			patrolStop = nil
+		}
+		mu.Unlock()
 		tasks.Wait()
+		patrolPath, patrolCfg, patrol, patrolLoaded = previousPatrolPath, previousPatrolCfg, previousPatrol, previousPatrolLoaded
 		configuredCredentials = previousCredentials
 		hostCall, statePath, loaded = previousHost, previousPath, previousLoaded
 		stateLoadError, storageError = previousLoadError, previousStorageError
@@ -34,6 +42,8 @@ func setupTest(t *testing.T) {
 	})
 	configuredCredentials = map[string]credential{}
 	statePath, loaded = filepath.Join(t.TempDir(), "state.json"), false
+	patrolPath, patrolLoaded, patrolCfg = filepath.Join(t.TempDir(), "patrol.json"), false, defaultPatrolConfig()
+	patrol = patrolState{LastBusyRun: map[string]time.Time{}, LastAlert: map[string]time.Time{}, LastTraffic: map[string]time.Time{}}
 	stateLoadError, storageError = nil, ""
 	records, running, inspections = emptyState(), map[string]*progress{}, map[string]inspection{}
 	runCtx, stopRuns = context.WithCancel(context.Background())

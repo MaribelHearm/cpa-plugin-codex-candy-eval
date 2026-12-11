@@ -14,7 +14,7 @@ import (
 
 const (
 	pluginID      = "cpa-codex-candy-eval"
-	pluginVersion = "0.4.7"
+	pluginVersion = "0.4.7-aletheia.1"
 	ABIVersion    = 1
 	// rpcSchemaVersion is the version of CPA's plugin RPC contract, not of the state file.
 	rpcSchemaVersion = 6
@@ -76,17 +76,22 @@ func HandleMethod(method string, request []byte) (response []byte) {
 			runCtx, stopRuns = context.WithCancel(context.Background())
 		}
 		mu.Unlock()
+		var lifecycle struct {
+			ConfigYAML []byte `json:"config_yaml"`
+		}
+		_ = json.Unmarshal(request, &lifecycle)
+		configurePatrol(lifecycle.ConfigYAML)
 		return okEnvelope(map[string]any{
 			"schema_version": rpcSchemaVersion,
 			"metadata": map[string]any{
 				"Name":             pluginID,
 				"Version":          pluginVersion,
-				"Author":           "haowang02",
-				"GitHubRepository": "https://github.com/haowang02/cpa-plugin-codex-candy-eval",
+				"Author":           "MaribelHearm (fork of haowang02)",
+				"GitHubRepository": "https://github.com/MaribelHearm/cpa-plugin-codex-candy-eval",
 				"Logo":             "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(logoSVG)),
 				"ConfigFields":     []any{},
 			},
-			"capabilities": map[string]bool{"management_api": true},
+			"capabilities": map[string]bool{"management_api": true, "usage_plugin": true},
 		})
 	case "management.register":
 		registered := make([]map[string]string, len(routes))
@@ -103,6 +108,9 @@ func HandleMethod(method string, request []byte) (response []byte) {
 			return errorEnvelope("invalid_request", err.Error(), http.StatusBadRequest)
 		}
 		return okEnvelope(handleManagement(req))
+	case "usage.handle":
+		handleUsage(request)
+		return okEnvelope(map[string]any{})
 	case "plugin.quiesce":
 		Quiesce()
 		return okEnvelope(map[string]any{})
@@ -144,6 +152,9 @@ var routes = func() []route {
 		{http.MethodDelete, "/siwc/records", "Clear SIWC test records", clearRecords("siwc")},
 		{http.MethodPost, "/inspection", "Inspect credentials with the candy test or fingerprint detection", withBody(inspectionRunResponse)},
 		{http.MethodGet, "/inspection", "View the latest inspection of a test", func(req managementRequest) managementResponse { return inspectionResponse(req.Query.Get("test")) }},
+		{http.MethodGet, "/patrol", "View fingerprint patrol settings, spending and recent rounds", func(managementRequest) managementResponse { return patrolStatusResponse() }},
+		{http.MethodPost, "/patrol/run", "Run one patrol round on credentials now", withBody(patrolRunNowResponse)},
+		{http.MethodPost, "/patrol/notify-test", "Send a test Telegram notification", func(managementRequest) managementResponse { return patrolNotifyTestResponse() }},
 	}
 }()
 
@@ -217,6 +228,7 @@ func summaries[T interface{ summary() T }](list []T) []T {
 func Quiesce() {
 	mu.Lock()
 	stopRuns()
+	patrolStop = nil
 	for _, p := range running {
 		p.Cancelling = true
 	}

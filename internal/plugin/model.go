@@ -27,6 +27,8 @@ func (u *usage) add(v usage) {
 type modelResponse struct {
 	Answer string
 	usage
+	// Unmetered counts attempts that ended without a usage report, e.g. abandoned on timeout.
+	Unmetered int
 }
 
 func validModelName(model string, allowEffort bool) bool {
@@ -52,13 +54,22 @@ type retryableError struct{ error }
 
 func (e retryableError) Unwrap() error { return e.error }
 
-// askCodex retries transient failures and answers rejected by accept, summing usage across attempts.
-// CPA handles retries before streaming starts; the plugin also retries interrupted or unusable streams.
+// askCodex sends prompt as the first turn of a new Codex thread, retrying as askWith does.
 func askCodex(ctx context.Context, auth credential, model, effort, instructions, prompt string, limit time.Duration, accept func(answer string) error) (out modelResponse, attempts int, err error) {
 	if effort == "none" {
 		effort = ""
 	}
-	body, headers := codexTurn(auth.ID, model, effort, instructions, prompt)
+	return askWith(ctx, auth, model, limit, modelAttempts, accept, func(routed string) (any, http.Header) {
+		return codexTurn(auth.ID, routed, effort, instructions, prompt)
+	})
+}
+
+// askWith retries transient failures and answers rejected by accept, summing usage across attempts.
+// CPA handles retries before streaming starts; the plugin also retries interrupted or unusable streams.
+// build makes the request once, for the model name CPA routes to auth; every attempt resends it.
+func askWith(ctx context.Context, auth credential, model string, limit time.Duration, maxAttempts int, accept func(answer string) error, build func(routed string) (any, http.Header)) (out modelResponse, attempts int, err error) {
+	routed := routedModel(auth, model)
+	body, headers := build(routed)
 	timeout := fmt.Errorf("模型 %d 分钟内未完成回答，已中断请求", int(limit.Minutes()))
 	for delay := retryDelay; ; delay *= 2 {
 		if err = ctx.Err(); err != nil {
@@ -67,16 +78,20 @@ func askCodex(ctx context.Context, auth credential, model, effort, instructions,
 		attempts++
 		requestCtx, cancel := context.WithTimeoutCause(ctx, limit, timeout)
 		var response modelResponse
-		response, err = executeModel(requestCtx, auth, model, body, headers)
+		response, err = executeModel(requestCtx, auth, routed, body, headers)
 		cancel()
 		out.Answer = response.Answer
 		out.add(response.usage)
+		if err != nil && response.usage == (usage{}) {
+			// Abandoned or failed without a usage report; the upstream may still bill it in full.
+			out.Unmetered++
+		}
 		if err == nil && accept != nil {
 			if err = accept(response.Answer); err != nil {
 				err = retryableError{err}
 			}
 		}
-		if err == nil || attempts == modelAttempts || !errors.As(err, new(retryableError)) {
+		if err == nil || attempts >= maxAttempts || !errors.As(err, new(retryableError)) {
 			return
 		}
 		select {

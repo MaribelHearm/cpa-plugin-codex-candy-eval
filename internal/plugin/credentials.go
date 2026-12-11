@@ -23,6 +23,8 @@ type credential struct {
 	Name         string `json:"name"`
 	BaseURL      string `json:"base_url,omitempty"`
 	ProviderName string `json:"provider_name,omitempty"`
+	// Prefix is the CPA model prefix of a config credential; it is then only routed "<prefix>/<model>".
+	Prefix       string `json:"prefix,omitempty"`
 	Email        string `json:"email,omitempty"`
 	PlanType     string `json:"plan_type,omitempty"`
 	Priority     int    `json:"priority"`
@@ -73,7 +75,7 @@ func syncCredentialsResponse(body []byte) managementResponse {
 		auth.Provider = strings.ToLower(strings.TrimSpace(auth.Provider))
 		auth.Name = strings.TrimSpace(auth.Name)
 		if auth.ID == "" || auth.Provider == "" || strings.ContainsAny(auth.ID+auth.Provider, "\x00\r\n") || len(auth.ID) > 512 || len(auth.Provider) > 128 ||
-			len(auth.Name) > 512 || len(auth.BaseURL) > 4096 || len(auth.ProviderName) > 512 {
+			len(auth.Name) > 512 || len(auth.BaseURL) > 4096 || len(auth.ProviderName) > 512 || len(auth.Prefix) > 256 || strings.ContainsAny(auth.Prefix, "\x00\r\n") {
 			return jsonError(http.StatusBadRequest, "AI 提供商凭证标识无效")
 		}
 		if _, exists := next[auth.ID]; exists {
@@ -85,6 +87,7 @@ func syncCredentialsResponse(body []byte) managementResponse {
 		next[auth.ID] = credential{
 			ID: auth.ID, Name: auth.Name, Provider: auth.Provider, Source: credentialSourceProvider, Disabled: auth.Disabled,
 			BaseURL: strings.TrimSpace(auth.BaseURL), ProviderName: strings.TrimSpace(auth.ProviderName), Priority: auth.Priority,
+			Prefix: strings.Trim(strings.TrimSpace(auth.Prefix), "/"),
 		}
 	}
 	mu.Lock()
