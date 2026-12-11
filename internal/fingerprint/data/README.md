@@ -1,17 +1,12 @@
-# LM Fingerpoint Detector
+# LM Fingerprint Detector data
 
-The scoring code and embedded data are pinned to
-[Ikaleio/lm-detector at 33fb43f2](https://github.com/Ikaleio/lm-detector/tree/33fb43f26670be0ed7817ab13e5c4c4731ccb76a)
-under the MIT license. The plugin embeds the license in its management page.
+Scoring uses the lmfpd Go SDK (`github.com/Ikaleio/dubias/sdk/go`, pinned in go.mod) with the reference
+bank built 2026-12-08T16:48:54.050Z, taken from [Ikaleio/dubias at 6913114](https://github.com/Ikaleio/dubias/tree/691311484314)
+under the MIT license (`LICENSE`).
 
-- `shared_detector.bin` and `enrollment-suite.json` come from upstream `data/`.
-- `models.json` contains the metadata used by the detector. Generate it from the same
-  commit as the binary, preserving the model order and response counts:
+- `shared_detector.bin`: the detector, unchanged.
+- `bank.json`: the scoring fields of `data/unified_bank.json` (built_at and the model list).
+- `templates.json`: the SDK challenge templates, used only to label a challenge's language.
 
-  ```sh
-  jq '{built_at, models: [.models[] | {id, display_name, family, family_name, response_count}]}' \
-    data/unified_bank.json > models.json
-  ```
-
-The conformance cases in `../testdata/analyze.json` come from
-`sdk/conformance/analyze.json`. Each record stores the detector binary's SHA-256.
+To update the bank, replace `bank.json` and `shared_detector.bin` from the same build; the SDK refuses a
+pair that does not match.
