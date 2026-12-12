@@ -50,8 +50,12 @@ type patrolConfig struct {
 	Probes           []string          `json:"probes"`
 	UserAgent        string            `json:"user_agent"`
 	AlertCooldown    time.Duration     `json:"alert_cooldown"`
-	TelegramChatID   string            `json:"telegram_chat_id,omitempty"`
-	telegramToken    string
+	// A round with at least AlertMinOthers non-6A answers is bad. A main credential alerts after
+	// AlertStreak bad rounds in a row; probe credentials never alert, they are listed as backups.
+	AlertMinOthers int    `json:"alert_min_others"`
+	AlertStreak    int    `json:"alert_streak"`
+	TelegramChatID string `json:"telegram_chat_id,omitempty"`
+	telegramToken  string
 }
 
 func defaultPatrolConfig() patrolConfig {
@@ -60,7 +64,7 @@ func defaultPatrolConfig() patrolConfig {
 		IdleInterval: 3 * time.Hour, BusyInterval: 30 * time.Minute, BusyWindow: 10 * time.Minute,
 		Timeout: 3 * time.Minute, MaxOutputTokens: 6000, Attempts: 2,
 		DailyBudgetUSD: 1, InputUSDPerM: 10, OutputUSDPerM: 50, PriceMultiplier: 1,
-		UserAgent: defaultProbeUserAgent, AlertCooldown: 6 * time.Hour,
+		UserAgent: defaultProbeUserAgent, AlertCooldown: 6 * time.Hour, AlertMinOthers: 2, AlertStreak: 2,
 	}
 }
 
@@ -102,6 +106,8 @@ type pluginConfigYAML struct {
 		Probes           []string          `yaml:"probes"`
 		UserAgent        string            `yaml:"user_agent"`
 		AlertCooldown    string            `yaml:"alert_cooldown"`
+		AlertMinOthers   int               `yaml:"alert_min_others"`
+		AlertStreak      int               `yaml:"alert_streak"`
 		Telegram         struct {
 			BotToken string `yaml:"bot_token"`
 			ChatID   string `yaml:"chat_id"`
@@ -183,6 +189,18 @@ func parsePatrolConfig(raw []byte) (patrolConfig, error) {
 		}
 	}
 	c.PriceMultipliers = p.PriceMultipliers
+	if p.AlertMinOthers != 0 {
+		if p.AlertMinOthers < 1 || p.AlertMinOthers > fingerprint.ChallengeCount {
+			return c, fmt.Errorf("patrol.alert_min_others 须为 1–%d", fingerprint.ChallengeCount)
+		}
+		c.AlertMinOthers = p.AlertMinOthers
+	}
+	if p.AlertStreak != 0 {
+		if p.AlertStreak < 1 || p.AlertStreak > 10 {
+			return c, errors.New("patrol.alert_streak 须为 1–10")
+		}
+		c.AlertStreak = p.AlertStreak
+	}
 	c.Main, c.Probes = p.Main, p.Probes
 	if p.UserAgent != "" {
 		c.UserAgent = p.UserAgent
@@ -199,6 +217,7 @@ type patrolState struct {
 	LastIdleRun  time.Time            `json:"last_idle_run,omitzero"`
 	LastBusyRun  map[string]time.Time `json:"last_busy_run"`
 	LastAlert    map[string]time.Time `json:"last_alert"`
+	BadStreak    map[string]int       `json:"bad_streak,omitempty"`
 	LastTraffic  map[string]time.Time `json:"last_traffic"`
 	Rounds       []patrolRound        `json:"rounds"`
 	Configured   []credential         `json:"configured_credentials,omitempty"`
@@ -210,6 +229,7 @@ type patrolRound struct {
 	Credential string    `json:"credential"`
 	Name       string    `json:"name"`
 	Group      string    `json:"group,omitempty"`
+	Prefix     string    `json:"prefix,omitempty"`
 	Lane       string    `json:"lane"`
 	Status     string    `json:"status"`
 	Verdicts   []string  `json:"verdicts"`
@@ -226,7 +246,7 @@ var (
 	patrolPath      = "plugins/" + pluginID + "-patrol.json"
 	patrolCfg       = defaultPatrolConfig()
 	patrolCfgError  string
-	patrol          = patrolState{LastBusyRun: map[string]time.Time{}, LastAlert: map[string]time.Time{}, LastTraffic: map[string]time.Time{}}
+	patrol          = patrolState{LastBusyRun: map[string]time.Time{}, LastAlert: map[string]time.Time{}, BadStreak: map[string]int{}, LastTraffic: map[string]time.Time{}}
 	patrolLoaded    bool
 	patrolStop      context.CancelFunc
 	patrolNow       = time.Now
@@ -259,6 +279,9 @@ func loadPatrolLocked() {
 	}
 	if s.LastAlert == nil {
 		s.LastAlert = map[string]time.Time{}
+	}
+	if s.BadStreak == nil {
+		s.BadStreak = map[string]int{}
 	}
 	if s.LastTraffic == nil {
 		s.LastTraffic = map[string]time.Time{}
@@ -545,7 +568,7 @@ func patrolRun(ctx context.Context, auth credential, lane string, c patrolConfig
 		Model: c.Model, Style: styleWorkbench, Effort: c.Effort, MaxOutputTokens: c.MaxOutputTokens,
 		Timeout: c.Timeout, Attempts: c.Attempts, UserAgent: c.UserAgent, Source: "patrol-" + lane,
 	}, p)
-	round := patrolRound{Time: r.Time, Credential: auth.ID, Name: auth.Name, Group: auth.ProviderName, Lane: lane, Status: r.Status,
+	round := patrolRound{Time: r.Time, Credential: auth.ID, Name: auth.Name, Group: auth.ProviderName, Prefix: auth.Prefix, Lane: lane, Status: r.Status,
 		Verdicts: r.Verdicts, Others: r.Others, CostUSD: roundCost(r, c, c.multiplierFor(auth))}
 	if r.Attribution != nil {
 		round.Prediction = r.Attribution.PredictionName
@@ -559,21 +582,63 @@ func patrolRun(ctx context.Context, auth credential, lane string, c patrolConfig
 	patrol.SpentUSD += round.CostUSD
 	patrol.Rounds = append(patrol.Rounds, round)
 	patrol.Rounds = patrol.Rounds[max(0, len(patrol.Rounds)-patrolRoundsKept):]
-	alert := len(round.Others) > 0 && patrolNow().Sub(patrol.LastAlert[auth.ID]) >= c.AlertCooldown
+	bad := len(round.Others) >= c.AlertMinOthers
+	if patrol.BadStreak == nil {
+		patrol.BadStreak = map[string]int{}
+	}
+	if bad {
+		patrol.BadStreak[auth.ID]++
+	} else {
+		delete(patrol.BadStreak, auth.ID)
+	}
+	streak := patrol.BadStreak[auth.ID]
+	alert := bad && streak >= c.AlertStreak && matchesCredential(auth, c.Main) &&
+		patrolNow().Sub(patrol.LastAlert[auth.ID]) >= c.AlertCooldown
+	var backups []patrolRound
 	if alert {
 		patrol.LastAlert[auth.ID] = patrolNow()
+		backups = latestBackupRoundsLocked(c, auth.ID)
 	}
 	savePatrolLocked()
 	mu.Unlock()
 	if alert {
-		sendTelegram(c, alertText(round))
+		sendTelegram(c, alertText(round, streak, backups))
 	}
 	return round, true
 }
 
 var verdictLabels = map[string]string{"match": "6A", "close": "分不开", "not_model": "不像模型", "invalid": "无效"}
 
-func alertText(r patrolRound) string {
+// latestBackupRoundsLocked returns the newest round of each probe credential other than mainID.
+func latestBackupRoundsLocked(c patrolConfig, mainID string) []patrolRound {
+	seen := map[string]bool{mainID: true}
+	var out []patrolRound
+	for i := len(patrol.Rounds) - 1; i >= 0; i-- {
+		r := patrol.Rounds[i]
+		if seen[r.Credential] {
+			continue
+		}
+		seen[r.Credential] = true
+		auth := credential{ID: r.Credential, Name: r.Name, ProviderName: r.Group, Prefix: r.Prefix}
+		if matchesCredential(auth, c.Probes) && !matchesCredential(auth, c.Main) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b patrolRound) int { return strings.Compare(roundLabel(a), roundLabel(b)) })
+	return out
+}
+
+func roundLabel(r patrolRound) string {
+	if r.Prefix != "" {
+		return r.Prefix
+	}
+	if r.Group != "" {
+		return r.Name + "（" + r.Group + "）"
+	}
+	return r.Name
+}
+
+func alertText(r patrolRound, streak int, backups []patrolRound) string {
 	parts, other := []string{}, 0
 	for _, v := range r.Verdicts {
 		if v == "other" {
@@ -592,12 +657,22 @@ func alertText(r patrolRound) string {
 	for i, n := range r.Reasoning {
 		reasoning[i] = fmt.Sprint(n)
 	}
-	name := r.Name
-	if r.Group != "" {
-		name += "（" + r.Group + "）"
+	text := fmt.Sprintf("指纹巡检：主力连续 %d 轮大多不是 6A\n凭据：%s\n时段：%s %s\n逐条：%s\n思考 token：%s\n参考库 %s",
+		streak, roundLabel(r), lane, r.Time.In(beijing).Format("01-02 15:04"), strings.Join(parts, " · "), strings.Join(reasoning, " / "), fingerprint.BankBuiltAt[:10])
+	if len(backups) == 0 {
+		return text + "\n备选：还没有巡检记录"
 	}
-	return fmt.Sprintf("指纹巡检：发现非 6A 回答\n凭据：%s\n时段：%s %s\n逐条：%s\n思考 token：%s\n参考库 %s",
-		name, lane, r.Time.In(beijing).Format("01-02 15:04"), strings.Join(parts, " · "), strings.Join(reasoning, " / "), fingerprint.BankBuiltAt[:10])
+	lines := []string{"备选最近一轮："}
+	for _, b := range backups {
+		match := 0
+		for _, v := range b.Verdicts {
+			if v == "match" {
+				match++
+			}
+		}
+		lines = append(lines, fmt.Sprintf("%s：%d/%d 是 6A（%s）", roundLabel(b), match, len(b.Verdicts), b.Time.In(beijing).Format("01-02 15:04")))
+	}
+	return text + "\n" + strings.Join(lines, "\n")
 }
 
 func sendTelegram(c patrolConfig, text string) error {
@@ -639,7 +714,7 @@ func patrolStatusResponse() managementResponse {
 		"config": c, "config_error": patrolCfgError, "telegram_configured": c.telegramToken != "" && c.TelegramChatID != "",
 		"bank_built_at": fingerprint.BankBuiltAt, "day": state.Day, "spent_usd": state.SpentUSD,
 		"last_idle_run": state.LastIdleRun, "last_busy_run": state.LastBusyRun, "last_traffic": state.LastTraffic,
-		"busy_credentials": busyIDs, "rounds": rounds, "last_error": state.LastError,
+		"busy_credentials": busyIDs, "rounds": rounds, "last_error": state.LastError, "bad_streak": state.BadStreak,
 	})
 }
 

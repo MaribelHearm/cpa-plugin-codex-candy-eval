@@ -63,23 +63,25 @@ patrol:
     - {match: "probe-s013*", multiplier: 0.21}
   main: ["codex:apikey:f8aa*"]
   probes: ["probe"]
+  alert_min_others: 3
+  alert_streak: 1
   telegram: {bot_token: "123:abc", chat_id: "42"}
 `))
 	if err != nil || !c.Enabled || c.IdleInterval != 2*time.Hour || c.BusyInterval != 15*time.Minute || c.DailyBudgetUSD != 0.5 ||
 		c.PriceMultiplier != 0.05 || c.multiplierFor(credential{Prefix: "probe-s013-keyrelay"}) != 0.21 || c.multiplierFor(credential{ID: "x"}) != 0.05 ||
 		c.Main[0] != "codex:apikey:f8aa*" || c.telegramToken != "123:abc" || c.TelegramChatID != "42" ||
-		c.Model != "gpt-6-astra" || c.Effort != "high" || c.MaxOutputTokens != 6000 {
+		c.Model != "gpt-6-astra" || c.Effort != "high" || c.MaxOutputTokens != 6000 || c.AlertMinOthers != 3 || c.AlertStreak != 1 {
 		t.Fatalf("config %+v err %v", c, err)
 	}
 	if raw, _ := json.Marshal(c); strings.Contains(string(raw), "123:abc") {
 		t.Fatal("status JSON must not carry the bot token")
 	}
-	for _, bad := range []string{"patrol: {price_multipliers: [{multiplier: 1}]}", "patrol: {busy_interval: 1m}", "patrol: {attempts: 9}", "patrol: {effort: max2}", "patrol: {daily_budget_usd: -1}", "patrol: ["} {
+	for _, bad := range []string{"patrol: {price_multipliers: [{multiplier: 1}]}", "patrol: {busy_interval: 1m}", "patrol: {attempts: 9}", "patrol: {effort: max2}", "patrol: {daily_budget_usd: -1}", "patrol: {alert_min_others: 4}", "patrol: {alert_streak: 11}", "patrol: ["} {
 		if _, err := parsePatrolConfig([]byte(bad)); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
 	}
-	if c, err := parsePatrolConfig(nil); err != nil || c.Enabled {
+	if c, err := parsePatrolConfig(nil); err != nil || c.Enabled || c.AlertMinOthers != 2 || c.AlertStreak != 2 {
 		t.Fatal("no config must leave the patrol off")
 	}
 }
@@ -244,5 +246,79 @@ func TestPatrolBudgetAndAlerts(t *testing.T) {
 	}
 	if r := patrolNotifyTestResponse(); r.StatusCode != http.StatusBadGateway {
 		t.Fatal("notify-test must fail without a configured token in patrolCfg")
+	}
+}
+
+func TestPatrolAlertStreakAndBackups(t *testing.T) {
+	setupTest(t)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	patrolNow = func() time.Time { return now }
+	var messages []string
+	var msgMu sync.Mutex
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		msgMu.Lock()
+		messages = append(messages, r.Form.Get("text"))
+		msgMu.Unlock()
+	}))
+	previousURL := telegramBaseURL
+	telegramBaseURL = tg.URL
+	t.Cleanup(func() { patrolNow = time.Now; telegramBaseURL = previousURL; tg.Close() })
+	luna, real := replayAnswer(t, "official-luna-r1-1.txt"), replayAnswer(t, "official-6a-r1-1.txt")
+	var modeMu sync.Mutex
+	mode, lunaLeft := map[string]string{}, 0
+	patrolHost(t, `{"files":[{"id":"main","name":"main","provider":"codex"},{"id":"p1","name":"p1","provider":"codex"}]}`, func(id string) string {
+		modeMu.Lock()
+		defer modeMu.Unlock()
+		switch mode[id] {
+		case "luna":
+			return luna
+		case "one-luna":
+			if lunaLeft > 0 {
+				lunaLeft--
+				return luna
+			}
+		}
+		return real
+	})
+	c := defaultPatrolConfig()
+	c.Main, c.Probes, c.telegramToken, c.TelegramChatID, c.DailyBudgetUSD = []string{"main"}, []string{"p*"}, "T", "C", 0
+	main := credential{ID: "main", Name: "main", Provider: "codex"}
+	probe := credential{ID: "p1", Name: "p1", Provider: "codex", Prefix: "probe-x"}
+	round := func(auth credential, m string) patrolRound {
+		modeMu.Lock()
+		mode[auth.ID], lunaLeft = m, 1
+		modeMu.Unlock()
+		r, ok := patrolRun(context.Background(), auth, "busy", c)
+		if !ok {
+			t.Fatalf("round on %s did not run", auth.ID)
+		}
+		now = now.Add(30 * time.Minute)
+		return r
+	}
+	count := func() int { msgMu.Lock(); defer msgMu.Unlock(); return len(messages) }
+
+	round(probe, "real")
+	if r := round(main, "one-luna"); len(r.Others) != 1 || patrol.BadStreak["main"] != 0 {
+		t.Fatalf("one Luna answer is not a bad round: %+v streak %d", r, patrol.BadStreak["main"])
+	}
+	round(main, "luna")
+	round(main, "real")
+	if patrol.BadStreak["main"] != 0 || count() != 0 {
+		t.Fatalf("a good round resets the streak: %d, %d messages", patrol.BadStreak["main"], count())
+	}
+	round(main, "luna")
+	if count() != 0 {
+		t.Fatal("one bad round must not alert")
+	}
+	round(main, "luna")
+	if count() != 1 || !strings.Contains(messages[0], "连续 2 轮") || !strings.Contains(messages[0], "gpt-6-luna") || !strings.Contains(messages[0], "probe-x：3/3 是 6A") {
+		t.Fatalf("second bad round alerts with backups: %q", messages)
+	}
+	round(probe, "luna")
+	round(probe, "luna")
+	round(probe, "luna")
+	if count() != 1 || patrol.BadStreak["p1"] != 3 {
+		t.Fatalf("probe credentials never alert: %q", messages)
 	}
 }

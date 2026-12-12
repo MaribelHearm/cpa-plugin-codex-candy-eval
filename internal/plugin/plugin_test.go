@@ -43,7 +43,7 @@ func setupTest(t *testing.T) {
 	configuredCredentials = map[string]credential{}
 	statePath, loaded = filepath.Join(t.TempDir(), "state.json"), false
 	patrolPath, patrolLoaded, patrolCfg = filepath.Join(t.TempDir(), "patrol.json"), false, defaultPatrolConfig()
-	patrol = patrolState{LastBusyRun: map[string]time.Time{}, LastAlert: map[string]time.Time{}, LastTraffic: map[string]time.Time{}}
+	patrol = patrolState{LastBusyRun: map[string]time.Time{}, LastAlert: map[string]time.Time{}, BadStreak: map[string]int{}, LastTraffic: map[string]time.Time{}}
 	stateLoadError, storageError = nil, ""
 	records, running, inspections = emptyState(), map[string]*progress{}, map[string]inspection{}
 	runCtx, stopRuns = context.WithCancel(context.Background())
