@@ -592,8 +592,10 @@ func patrolRun(ctx context.Context, auth credential, lane string, c patrolConfig
 		delete(patrol.BadStreak, auth.ID)
 	}
 	streak := patrol.BadStreak[auth.ID]
-	alert := bad && streak >= c.AlertStreak && matchesCredential(auth, c.Main) &&
-		patrolNow().Sub(patrol.LastAlert[auth.ID]) >= c.AlertCooldown
+	// One alert when a bad streak reaches AlertStreak, then a reminder every AlertCooldown while it
+	// lasts. A good round ends the streak, so the next one (often after a group switch) alerts again.
+	alert := bad && matchesCredential(auth, c.Main) && (streak == c.AlertStreak ||
+		streak > c.AlertStreak && patrolNow().Sub(patrol.LastAlert[auth.ID]) >= c.AlertCooldown)
 	var backups []patrolRound
 	if alert {
 		patrol.LastAlert[auth.ID] = patrolNow()

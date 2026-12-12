@@ -315,10 +315,20 @@ func TestPatrolAlertStreakAndBackups(t *testing.T) {
 	if count() != 1 || !strings.Contains(messages[0], "连续 2 轮") || !strings.Contains(messages[0], "gpt-6-luna") || !strings.Contains(messages[0], "probe-x：3/3 是 6A") {
 		t.Fatalf("second bad round alerts with backups: %q", messages)
 	}
+	round(main, "luna")
+	if count() != 1 {
+		t.Fatal("the same bad streak must not alert again within the cooldown")
+	}
+	round(main, "real")
+	round(main, "luna")
+	round(main, "luna")
+	if count() != 2 {
+		t.Fatalf("a new bad streak alerts again even within the cooldown: %q", messages)
+	}
 	round(probe, "luna")
 	round(probe, "luna")
 	round(probe, "luna")
-	if count() != 1 || patrol.BadStreak["p1"] != 3 {
+	if count() != 2 || patrol.BadStreak["p1"] != 3 {
 		t.Fatalf("probe credentials never alert: %q", messages)
 	}
 }
