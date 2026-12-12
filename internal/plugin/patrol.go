@@ -19,11 +19,12 @@ import (
 	"cpa-codex-candy-eval/internal/fingerprint"
 )
 
-// Patrol runs fingerprint rounds on its own. Two lanes:
+// Patrol runs fingerprint rounds on its own. Three lanes:
 //   - busy: while a main credential carries real traffic, it is probed every BusyInterval, so the
 //     probes share the treatment real requests get at that moment;
-//   - idle: when no main credential carries traffic, the main and probe credentials are probed every
-//     IdleInterval.
+//   - idle: when no main credential carries traffic, the main credentials are probed every IdleInterval;
+//   - probe: probe credentials (other groups watched as backups) are probed every ProbeInterval
+//     whatever the main traffic, so their record has no daytime gap.
 //
 // It only measures and notifies: it never changes priorities, routing or credentials. Spending is
 // estimated from reported usage at the configured prices; an attempt without a usage report counts as
@@ -34,6 +35,7 @@ type patrolConfig struct {
 	Model           string        `json:"model"`
 	Effort          string        `json:"effort"`
 	IdleInterval    time.Duration `json:"idle_interval"`
+	ProbeInterval   time.Duration `json:"probe_interval"`
 	BusyInterval    time.Duration `json:"busy_interval"`
 	BusyWindow      time.Duration `json:"busy_window"`
 	Timeout         time.Duration `json:"timeout"`
@@ -61,7 +63,7 @@ type patrolConfig struct {
 func defaultPatrolConfig() patrolConfig {
 	return patrolConfig{
 		Model: "gpt-6-astra", Effort: "high",
-		IdleInterval: 3 * time.Hour, BusyInterval: 30 * time.Minute, BusyWindow: 10 * time.Minute,
+		IdleInterval: 3 * time.Hour, ProbeInterval: 3 * time.Hour, BusyInterval: 30 * time.Minute, BusyWindow: 10 * time.Minute,
 		Timeout: 3 * time.Minute, MaxOutputTokens: 6000, Attempts: 2,
 		DailyBudgetUSD: 1, InputUSDPerM: 10, OutputUSDPerM: 50, PriceMultiplier: 1,
 		UserAgent: defaultProbeUserAgent, AlertCooldown: 6 * time.Hour, AlertMinOthers: 2, AlertStreak: 2,
@@ -92,6 +94,7 @@ type pluginConfigYAML struct {
 		Model            string            `yaml:"model"`
 		Effort           string            `yaml:"effort"`
 		IdleInterval     string            `yaml:"idle_interval"`
+		ProbeInterval    string            `yaml:"probe_interval"`
 		BusyInterval     string            `yaml:"busy_interval"`
 		BusyWindow       string            `yaml:"busy_window"`
 		Timeout          string            `yaml:"timeout"`
@@ -144,6 +147,7 @@ func parsePatrolConfig(raw []byte) (patrolConfig, error) {
 		name string
 	}{
 		{p.IdleInterval, &c.IdleInterval, 10 * time.Minute, "idle_interval"},
+		{p.ProbeInterval, &c.ProbeInterval, 10 * time.Minute, "probe_interval"},
 		{p.BusyInterval, &c.BusyInterval, 5 * time.Minute, "busy_interval"},
 		{p.BusyWindow, &c.BusyWindow, time.Minute, "busy_window"},
 		{p.Timeout, &c.Timeout, 30 * time.Second, "timeout"},
@@ -215,6 +219,7 @@ type patrolState struct {
 	SpentUSD     float64              `json:"spent_usd"`
 	BudgetHitDay string               `json:"budget_hit_day,omitempty"`
 	LastIdleRun  time.Time            `json:"last_idle_run,omitzero"`
+	LastProbeRun time.Time            `json:"last_probe_run,omitzero"`
 	LastBusyRun  map[string]time.Time `json:"last_busy_run"`
 	LastAlert    map[string]time.Time `json:"last_alert"`
 	BadStreak    map[string]int       `json:"bad_streak,omitempty"`
@@ -516,10 +521,16 @@ func patrolStep(ctx context.Context) {
 			due = append(due, job{auth, "busy"})
 		}
 	}
-	if len(busy) == 0 && now.Sub(patrol.LastIdleRun) >= c.IdleInterval && len(main)+len(probes) > 0 {
+	if len(busy) == 0 && now.Sub(patrol.LastIdleRun) >= c.IdleInterval && len(main) > 0 {
 		patrol.LastIdleRun = now
-		for _, auth := range append(slices.Clone(main), probes...) {
+		for _, auth := range main {
 			due = append(due, job{auth, "idle"})
+		}
+	}
+	if len(probes) > 0 && now.Sub(patrol.LastProbeRun) >= c.ProbeInterval {
+		patrol.LastProbeRun = now
+		for _, auth := range probes {
+			due = append(due, job{auth, "probe"})
 		}
 	}
 	mu.Unlock()
@@ -654,7 +665,7 @@ func alertText(r patrolRound, streak int, backups []patrolRound) string {
 			parts = append(parts, verdictLabels[v])
 		}
 	}
-	lane := map[string]string{"busy": "有流量时", "idle": "空闲定时"}[r.Lane]
+	lane := map[string]string{"busy": "有流量时", "idle": "空闲定时", "probe": "备选定时"}[r.Lane]
 	reasoning := make([]string, len(r.Reasoning))
 	for i, n := range r.Reasoning {
 		reasoning[i] = fmt.Sprint(n)
@@ -715,7 +726,7 @@ func patrolStatusResponse() managementResponse {
 	return jsonResponse(http.StatusOK, map[string]any{
 		"config": c, "config_error": patrolCfgError, "telegram_configured": c.telegramToken != "" && c.TelegramChatID != "",
 		"bank_built_at": fingerprint.BankBuiltAt, "day": state.Day, "spent_usd": state.SpentUSD,
-		"last_idle_run": state.LastIdleRun, "last_busy_run": state.LastBusyRun, "last_traffic": state.LastTraffic,
+		"last_idle_run": state.LastIdleRun, "last_probe_run": state.LastProbeRun, "last_busy_run": state.LastBusyRun, "last_traffic": state.LastTraffic,
 		"busy_credentials": busyIDs, "rounds": rounds, "last_error": state.LastError, "bad_streak": state.BadStreak,
 	})
 }

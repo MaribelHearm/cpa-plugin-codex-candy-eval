@@ -56,6 +56,7 @@ enabled: true
 patrol:
   enabled: true
   idle_interval: 2h
+  probe_interval: 4h
   busy_interval: 15m
   daily_budget_usd: 0.5
   price_multiplier: 0.05
@@ -67,7 +68,7 @@ patrol:
   alert_streak: 1
   telegram: {bot_token: "123:abc", chat_id: "42"}
 `))
-	if err != nil || !c.Enabled || c.IdleInterval != 2*time.Hour || c.BusyInterval != 15*time.Minute || c.DailyBudgetUSD != 0.5 ||
+	if err != nil || !c.Enabled || c.IdleInterval != 2*time.Hour || c.ProbeInterval != 4*time.Hour || c.BusyInterval != 15*time.Minute || c.DailyBudgetUSD != 0.5 ||
 		c.PriceMultiplier != 0.05 || c.multiplierFor(credential{Prefix: "probe-s013-keyrelay"}) != 0.21 || c.multiplierFor(credential{ID: "x"}) != 0.05 ||
 		c.Main[0] != "codex:apikey:f8aa*" || c.telegramToken != "123:abc" || c.TelegramChatID != "42" ||
 		c.Model != "gpt-6-astra" || c.Effort != "high" || c.MaxOutputTokens != 6000 || c.AlertMinOthers != 3 || c.AlertStreak != 1 {
@@ -169,27 +170,26 @@ func TestPatrolLanes(t *testing.T) {
 	if runs["main"] != 3 || runs["p1"] != 3 {
 		t.Fatalf("idle runs %v", runs)
 	}
-	// Busy: traffic on main within the window gives main a round per busy interval; the idle lane waits.
+	// Busy: traffic on main within the window gives main a round per busy interval; the idle lane
+	// waits, but probe credentials keep their own schedule whatever the main traffic.
 	now = now.Add(patrolCfg.IdleInterval)
 	patrol.LastTraffic["main"] = now.Add(-time.Minute)
 	patrolStep(ctx)
 	patrolStep(ctx)
-	if runs["main"] != 6 || runs["p1"] != 3 {
+	if runs["main"] != 6 || runs["p1"] != 6 {
 		t.Fatalf("busy runs %v", runs)
 	}
 	now = now.Add(patrolCfg.BusyInterval)
 	patrol.LastTraffic["main"] = now
 	patrolStep(ctx)
-	if runs["main"] != 9 || runs["p1"] != 3 {
+	if runs["main"] != 9 || runs["p1"] != 6 {
 		t.Fatalf("second busy round %v", runs)
 	}
-	busy := 0
+	lanes := map[string]int{}
 	for _, r := range patrol.Rounds {
-		if r.Lane == "busy" {
-			busy++
-		}
+		lanes[r.Lane]++
 	}
-	if len(patrol.Rounds) != 4 || busy != 2 || records.Fingerprints["main"][2].Source != "patrol-busy" {
+	if len(patrol.Rounds) != 5 || lanes["busy"] != 2 || lanes["idle"] != 1 || lanes["probe"] != 2 || records.Fingerprints["main"][2].Source != "patrol-busy" {
 		t.Fatalf("rounds %+v", patrol.Rounds)
 	}
 }

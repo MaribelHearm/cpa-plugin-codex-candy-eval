@@ -67,7 +67,7 @@ function renderPatrol() {
     <td>${esc(fingerprintVerdictList(r).join(" · ") || r.status)}</td><td class="mono">${(r.reasoning_tokens || []).join(" / ")}</td><td class="mono">$${Number(r.cost_usd || 0).toFixed(4)}</td></tr>`).join("");
   const busy = (p.busy_credentials || []).map((id) => names.get(id) || id);
   box.innerHTML = `<div class="section-head"><h2>定时巡检</h2><span class="verdict ${c.enabled ? "ok" : "skip"}">${c.enabled ? "已开启" : "未开启"}</span></div>
-    <p class="meta patrol-line">今日估算 $${Number(p.spent_usd || 0).toFixed(3)} / $${Number(c.daily_budget_usd || 0).toFixed(2)} · 空闲每 ${minutes(c.idle_interval)} 分钟 · 有流量时每 ${minutes(c.busy_interval)} 分钟 · 参考库 ${esc((p.bank_built_at || "").slice(0, 10))}${p.telegram_configured ? " · TG 已配置" : " · TG 未配置"}</p>
+    <p class="meta patrol-line">今日估算 $${Number(p.spent_usd || 0).toFixed(3)} / $${Number(c.daily_budget_usd || 0).toFixed(2)} · 空闲每 ${minutes(c.idle_interval)} 分钟 · 有流量时每 ${minutes(c.busy_interval)} 分钟 · 备选每 ${minutes(c.probe_interval)} 分钟 · 参考库 ${esc((p.bank_built_at || "").slice(0, 10))}${p.telegram_configured ? " · TG 已配置" : " · TG 未配置"}</p>
     <p class="meta patrol-line">正在有流量：${busy.length ? esc(busy.join("、")) : "无"}${p.last_idle_run ? ` · 上次空闲巡检 ${esc(fmtTime(p.last_idle_run))}` : ""}</p>
     ${p.config_error ? `<p class="detail-warning">配置有误，巡检已停用：${esc(p.config_error)}</p>` : ""}${p.last_error ? `<p class="detail-note">${esc(p.last_error)}</p>` : ""}
     ${rows ? `<div class="patrol-table"><table><thead><tr><th>时间</th><th>凭证</th><th>时段</th><th>逐条结果</th><th>思考 token</th><th>估算</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="meta patrol-line">还没有巡检记录</p>`}`;
