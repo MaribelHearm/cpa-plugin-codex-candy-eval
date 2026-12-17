@@ -1,5 +1,5 @@
 {
- "built_at": "2026-12-08T16:48:54.050Z",
+ "built_at": "2026-12-14T11:57:33.071Z",
  "source": "github.com/Ikaleio/dubias data/unified_bank.json (scoring fields only)",
  "models": [
   {
@@ -444,20 +444,6 @@
    "response_count": 36
   },
   {
-   "id": "openpangu-2.0-flash",
-   "display_name": "openpangu-2.0-flash",
-   "family": "openpangu",
-   "family_name": "openPangu",
-   "response_count": 36
-  },
-  {
-   "id": "openpangu-2.0-pro",
-   "display_name": "openpangu-2.0-pro",
-   "family": "openpangu",
-   "family_name": "openPangu",
-   "response_count": 36
-  },
-  {
    "id": "muse-ember",
    "display_name": "muse-ember",
    "family": "muse",
@@ -581,6 +567,20 @@
    "display_name": "muse-ember-1.1",
    "family": "muse",
    "family_name": "Muse",
+   "response_count": 36
+  },
+  {
+   "id": "gpt-6.3-astra",
+   "display_name": "gpt-6.3-astra",
+   "family": "gpt",
+   "family_name": "GPT",
+   "response_count": 36
+  },
+  {
+   "id": "deepseek-v4.1-flash-1214",
+   "display_name": "deepseek-v4.1-flash-1214",
+   "family": "deepseek",
+   "family_name": "DeepSeek",
    "response_count": 36
   }
  ]
