@@ -24,6 +24,11 @@ func TestCredentialInventoryAndSync(t *testing.T) {
 	if response.StatusCode != 200 {
 		t.Fatal(string(response.Body))
 	}
+	configuredCredentials, patrolLoaded = map[string]credential{}, false
+	loadPatrolLocked()
+	if len(configuredCredentials) != 2 {
+		t.Fatal("missing provider inventory after reload")
+	}
 	all, err := credentials()
 	if err != nil || len(all) != 7 {
 		t.Fatalf("credentials = %+v, %v", all, err)
@@ -69,6 +74,8 @@ func TestCredentialInventoryAndSync(t *testing.T) {
 		}
 	}
 	syncCredentialsResponse([]byte(`{"credentials":[]}`))
+	patrolLoaded = false
+	loadPatrolLocked()
 	if len(configuredCredentials) != 0 {
 		t.Fatal("removed configured credentials remained selectable")
 	}

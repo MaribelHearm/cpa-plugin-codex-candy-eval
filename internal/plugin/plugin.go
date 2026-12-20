@@ -14,7 +14,7 @@ import (
 
 const (
 	pluginID      = "cpa-codex-candy-eval"
-	pluginVersion = "0.4.7-aletheia.5"
+	pluginVersion = "0.4.7-aletheia.8"
 	ABIVersion    = 1
 	// rpcSchemaVersion is the version of CPA's plugin RPC contract, not of the state file.
 	rpcSchemaVersion = 6
@@ -138,6 +138,7 @@ var routes = func() []route {
 	return []route{
 		{http.MethodPost, "/credentials/sync", "Sync configured credential identities", withBody(syncCredentialsResponse)},
 		{http.MethodGet, "/state", "View credentials with their test records", func(managementRequest) managementResponse { return stateResponse() }},
+		{http.MethodPost, "/watch", "Manage independent fingerprint channels", withBody(watchResponse)},
 		{http.MethodPost, "/cancel", "Stop the tests running on credentials", withBody(cancelResponse)},
 		{http.MethodDelete, "/records", "Clear the records of every test", clearRecords("all")},
 		{http.MethodPost, "/candy/run", "Run the candy test on credentials", withBody(candyRunResponse)},
@@ -214,7 +215,7 @@ func stateResponse() managementResponse {
 			SIWC:         append([]siwcRecord{}, records.SIWC[auth.ID]...),
 		}
 	}
-	return jsonResponse(http.StatusOK, map[string]any{"credentials": views, "storage_error": storageError})
+	return jsonResponse(http.StatusOK, map[string]any{"credentials": views, "storage_error": storageError, "watch": watchViewLocked()})
 }
 
 func summaries[T interface{ summary() T }](list []T) []T {

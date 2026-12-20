@@ -67,24 +67,54 @@
       </section>
       <section id="fingerprint-panel" role="tabpanel" aria-labelledby="tab-fingerprint" hidden>
         <div class="panel-intro">
-          <p>通过三次数字生成挑战，识别参考库中最接近的模型。</p>
+          <p>通过三次数字生成挑战，识别参考库中最接近的模型。展开条目查看历史。独立渠道单独管理，不改变下方 CPA 凭证。</p>
           <details class="problem">
             <summary><i data-icon="chevron-right" data-class="chev"></i>查看原理</summary>
             <div class="problem-body principle-body">
+              <p>在 CPA 测试区，每个凭证的第一行用于测试所选模型，其余行按历史请求名复测。模型别名按参考库归并，历史卡片保留原始请求名。启用开关作用于整个 CPA 凭证，巡检配置仅供查看。</p>
               <p>不同模型写出几百个 1–355 的整数时，偏好的数值、区间、末位数字和相邻数字的变化方式相对稳定。每次测试随机生成 3 道题（11 种语言），把回答与参考库中各模型的指纹比对。每条回答也单独判定：渠道可能按请求混用模型，一轮里三条结果不一致就是混用的迹象。另一模型领先不到 0.3 分时记为“分不开”。</p>
               <p>相邻数字的变化方式不像语言模型时，不生成排名。三条回答都有效时，给出各模型的归因概率；只有一两条有效时，只给出排名。归因概率只在参考库的模型之间分配，不能证明模型身份。</p>
               <p>方法与参考库来源：<a href="https://github.com/Ikaleio/dubias" target="_blank" rel="noopener noreferrer">Ikaleio/dubias</a>（lmfpd Go SDK，参考库随插件打包，评分不联网）。</p>
             </div>
           </details>
         </div>
-        <form id="fingerprint-toolbar" class="card toolbar">
-          <label class="field"><span class="field-label">模型</span><span class="native-select"><select id="fingerprint-model"></select></span></label>
-          <label class="field"><span class="field-label">每凭证并发</span><input id="fingerprint-concurrency" class="mono" type="number" min="1" step="1" required></label>
-          <button id="fingerprint-run-batch" class="btn" type="submit" disabled>测试全部</button>
-        </form>
-        <div class="legend"><span id="fingerprint-cost"></span></div>
-        <section id="fingerprint-patrol" class="card patrol-card"></section>
-        <section id="fingerprint-credentials" class="card"></section>
+        <section id="watch" hidden>
+          <div class="card fingerprint-controls">
+            <div class="fingerprint-overview">
+              <h2>模型渠道与自动指纹</h2>
+              <div class="list-actions"><button class="btn ghost" data-watch="budget" type="button"><i data-icon="wallet"></i>每日预算</button><button class="btn" data-watch="channel" type="button">添加渠道</button></div>
+            </div>
+            <div id="watch-stats" class="overview-stats"></div>
+          </div>
+          <div id="watch-rows"></div>
+          <section class="card fingerprint-controls">
+            <div class="fingerprint-overview">
+              <h2>长会话观测</h2><span id="observe-status" class="meta"></span>
+              <div class="list-actions"><button class="btn ghost" data-watch="observe" type="button">观测设置</button></div>
+            </div>
+            <div id="observe-results" class="patrol-card" hidden>
+              <label class="field"><span class="field-label">按会话筛选</span><span class="native-select"><select id="observe-session"></select></span></label>
+              <p class="meta">只读用量，普通请求没有指纹样本，模型身份未知。同期探针取关联凭据和模型前后 30 分钟内最近一次有效检测。续接命中低：同会话 5 分钟内再次请求，输入超过 2 万且缓存命中不到一半。</p>
+              <div class="patrol-table"><table><thead><tr><th>时间</th><th>会话</th><th>业务凭据 / 模型</th><th>上下文</th><th>缓存命中</th><th>首字</th><th>输出 token/s</th><th>推理 token</th><th>遥测提示</th><th>本次指纹</th><th>同期探针</th></tr></thead><tbody id="observe-body"></tbody></table></div>
+            </div>
+          </section>
+          <h2 class="watch-divider">CPA 凭证测试</h2>
+        </section>
+        <section class="card fingerprint-controls">
+          <div class="fingerprint-overview">
+            <div id="fingerprint-stats" class="overview-stats"></div>
+            <button id="fingerprint-patrol-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="fingerprint-patrol" hidden>巡检详情<i data-icon="chevron-right" data-class="chev"></i></button>
+          </div>
+          <div id="fingerprint-patrol" class="patrol-card" hidden></div>
+          <form id="fingerprint-toolbar" class="toolbar">
+            <label class="field"><span class="field-label">测试模型</span><span class="native-select"><select id="fingerprint-model"></select></span></label>
+            <label class="field"><span class="field-label">每凭证并发</span><input id="fingerprint-concurrency" class="mono" type="number" min="1" step="1" required></label>
+            <span id="fingerprint-cost" class="meta"></span>
+            <button id="fingerprint-run-batch" class="btn" type="submit" disabled>测试全部</button>
+          </form>
+          <div id="fingerprint-credentials"></div>
+        </section>
+        <div id="fingerprint-rows"></div>
       </section>
       <section id="pelican-panel" role="tabpanel" aria-labelledby="tab-pelican" hidden>
         <div class="panel-intro">
@@ -129,6 +159,14 @@
         </div>
       </form>
     </dialog>
+    <dialog id="watch-dialog" class="result-dialog" aria-labelledby="watch-title">
+      <form id="watch-form" autocomplete="off">
+        <div class="section-head result-dialog-head"><h2 id="watch-title"></h2><button type="button" class="btn ghost icon-button" id="watch-close" aria-label="关闭"><i data-icon="x"></i></button></div>
+        <div id="watch-fields" class="result-dialog-body"></div>
+        <p id="watch-error" class="detail-warning" role="alert" hidden></p>
+        <div class="dialog-actions"><button type="button" id="watch-cancel" class="btn ghost">取消</button><button type="submit" id="watch-save" class="btn">保存</button></div>
+      </form>
+    </dialog>
     <dialog id="fingerprint-detail" class="result-dialog" aria-labelledby="fingerprint-detail-title">
       <div class="section-head result-dialog-head"><h2 id="fingerprint-detail-title">指纹检测详情</h2><button id="fingerprint-detail-close" class="btn ghost icon-button" type="button" aria-label="关闭详情"><i data-icon="x"></i></button></div>
       <div id="fingerprint-detail-body" class="result-dialog-body"></div>
@@ -158,6 +196,7 @@
   <script>/*CANDY_SCRIPT*/</script>
   <script>/*SIWC_SCRIPT*/</script>
   <script>/*FINGERPRINT_SCRIPT*/</script>
+  <script>/*WATCH_SCRIPT*/</script>
   <script>/*PELICAN_SCRIPT*/</script>
   <script>/*APP_SCRIPT*/</script>
 </body>

@@ -63,11 +63,20 @@ var siwcScript string
 //go:embed web/fingerprint.js
 var fingerprintScript string
 
+//go:embed web/watch.js
+var watchScript string
+
+//go:embed web/observe.js
+var observeScript string
+
 //go:embed web/pelican.js
 var pelicanScript string
 
 var uiHTML = func() []byte {
-	config, _ := json.Marshal(map[string]any{"requests": fingerprint.ChallengeCount, "aliases": fingerprintAliases})
+	config, _ := json.Marshal(map[string]any{
+		"requests": fingerprint.ChallengeCount, "aliases": fingerprintAliases,
+		"models": fingerprint.ModelIDs(), "builtAt": fingerprint.BankBuiltAt,
+	})
 	fingerprintUI := strings.Replace(fingerprintScript, `/*FINGERPRINT_CONFIG*/{}`, string(config), 1)
 	variants, _ := json.Marshal(pelicanVariants)
 	pelican := strings.Replace(pelicanScript, `/*PELICAN_VARIANTS*/[]`, string(variants), 1)
@@ -89,6 +98,7 @@ var uiHTML = func() []byte {
 		"/*CANDY_SCRIPT*/", candyScript,
 		"/*SIWC_SCRIPT*/", siwcScript,
 		"/*FINGERPRINT_SCRIPT*/", fingerprintUI,
+		"/*WATCH_SCRIPT*/", watchScript+"\n"+observeScript,
 		"/*PELICAN_SCRIPT*/", pelican,
 		"/*APP_SCRIPT*/", appScript,
 	).Replace(uiTemplate))

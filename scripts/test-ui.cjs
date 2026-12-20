@@ -44,9 +44,9 @@ const context = vm.createContext({
     setItem(key, value) { if (storageBlocked) throw new Error('Storage unavailable'); storageWrites++; browserStorage.set(key, value); },
   },
 });
-let source = ['vendor/markdown-it.min.js', 'vendor/markdown-it-cjk-friendly.min.js', 'vendor/texmath.js', 'vendor/temml.min.js', 'storage.js', 'host.js', 'providers.js', 'credentials.js', 'catalog.js', 'components.js', 'candy.js', 'siwc.js', 'fingerprint.js', 'pelican.js', 'app.js']
+let source = ['vendor/markdown-it.min.js', 'vendor/markdown-it-cjk-friendly.min.js', 'vendor/texmath.js', 'vendor/temml.min.js', 'storage.js', 'host.js', 'providers.js', 'credentials.js', 'catalog.js', 'components.js', 'candy.js', 'siwc.js', 'fingerprint.js', 'watch.js', 'observe.js', 'pelican.js', 'app.js']
   .map(file => webFile(file).split('// Events and initialization.')[0]).join('\n');
-source = source.replace('/*FINGERPRINT_CONFIG*/{}', JSON.stringify({requests:3,aliases:{'gpt-6.1-sol':'gpt-6-astra'}}));
+source = source.replace('/*FINGERPRINT_CONFIG*/{}', JSON.stringify({requests:3,models:['gpt-6-astra','gpt-test'],aliases:{'gpt-6.1-sol':'gpt-6-astra'}}));
 source = source.replace('/*PELICAN_VARIANTS*/[]', JSON.stringify([{id:'original',label:'原版',prompt:'p'},{id:'all-in-one',label:'多合一版',prompt:'q'}]));
 vm.runInContext(source, context);
 const run = code => vm.runInContext(code, context);
@@ -261,9 +261,32 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   const frame = run(`pelicanFrame('<script>top.location = "x"</script>')`);
   assert(frame.startsWith('<iframe sandbox="allow-scripts" srcdoc="&lt;script&gt;top.location = &quot;x&quot;'), 'model pages run in an opaque origin, inside their srcdoc');
   assert(run(`pelicanHistory({id:'cred'}, {id:'drawn',time:'2026-09-28T00:00:00Z',model:'m',variant:'all-in-one',status:'failed',error:'e'})`).includes('aria-label="版本 多合一版"'), 'pelican records show their variant');
+  const channel = {id:'c',kind:'api',name:'<channel>',base_url:'https://example.org/private/path',auth_id:'',entries:[]};
+  const entry = {id:'independent',model:'gpt-test',request_model:'alias',name:'<entry>',effort:'high',every:3,tg:true,enabled:true,has_key:true,key:'never-render',next_run:'2026-12-18T12:00:00Z'};
+  channel.entries.push(entry);
+  run(`setWatch({revision:0,budget:0,spent:0,channels:[${JSON.stringify(channel)}],error:'<config>'}); renderWatch()`);
+  const watchHTML = element('watch-rows').firstChild.html;
+  assert(watchHTML.includes('预算暂停') && watchHTML.includes('&lt;entry&gt;') && !watchHTML.includes('private/path') && !watchHTML.includes('never-render'));
+  assert(element('watch-stats').innerHTML.includes('&lt;config&gt;'));
+  assert.deepEqual(plain(run('watchEntryFields(watchState.channels[0].entries[0])')), {name:'<entry>',model:'gpt-test',request_model:'alias',effort:'high',every:3,tg:true,enabled:true,key:'',multiplier:1});
+  element('watch-name').value = 'renamed';
+  element('watch-base').value = 'https://changed.example';
+  assert.deepEqual(plain(run(`watchPayload('channel',watchState.channels[0])`)),{action:'channel',channel_id:'c',channel:{kind:'api',name:'renamed',base_url:channel.base_url,auth_id:''}});
+  assert.deepEqual(plain(run(`watchPayload('run',watchState.channels[0],watchState.channels[0].entries[0])`)),{action:'run',channel_id:'c',entry_id:'independent'});
+  assert(!run(`watchEntryForm({kind:'oauth'}, {})`).includes('watch-key'));
+  const createForm = run(`watchEntryForm({kind:'api'}, null, true)`);
+  for (const id of ['watch-key','watch-busy','watch-idle','watch-traffic','watch-window']) assert(createForm.includes('id="'+id+'"'));
+  assert(!createForm.includes('watch-every'));
+  assert(run(`watchEntryForm({kind:'provider'}, null, true)`).includes('watch-multiplier'));
+  assert(run(`observationForm()`).includes('observe-enabled'));
+  assert(!run(`watchEntryForm(watchState.channels[0],watchState.channels[0].entries[0])`).includes('never-render'));
+  run(`watchState.budget=2; renderWatch()`);
+  assert(element('watch-rows').firstChild.html.includes('下次'));
+  run('setWatch(null); renderWatch()');
+  assert(element('watch').hidden);
   const fingerprintRecord = {...historyRecord,id:'fingerprint',status:'completed'};
   const historyCredential = {id:'history',name:'Test',source:'auth_files',provider:'codex',candies:[historyRecord,{...historyRecord,id:'second'}],fingerprints:[fingerprintRecord,{...fingerprintRecord,id:'second'}],pelicans:[]};
-  run(`candyExpanded.add('history'); fingerprintExpanded.add('history')`);
+  run(`candyExpanded.add('history'); fingerprintExpanded.add(JSON.stringify(['history', '<model>'])); fingerprintExpanded.add(JSON.stringify(['history', fingerprintModelID($('fingerprint-model').value)]))`);
   for (const renderer of ['renderCandyRow','renderFingerprintRow']) {
     const markup = run(`${renderer}(${JSON.stringify(historyCredential)})`);
     assert.equal((markup.match(/<article class="history-card">/g) || []).length, 2);
@@ -329,6 +352,77 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
     element(rows).listeners.click({target:{closest: (selector) => selector === 'label' ? {} : selector === '[data-row]' ? {dataset:{row:'free'}} : null}});
     assert.equal(run(`${expanded}.has('free')`), false, 'row controls must not expand history');
   }
+  // Cards are derived from filtered credentials. Only the selected model owns batch
+  // and enable controls. A historical model can run independently on the same credential.
+  const apiCredential = {id:'one/&',source:'ai_providers',provider:'codex',provider_name:'<group>',name:'<masked>',base_url:'https://user:ignored@provider.test/v1?hidden=1',fingerprints:[
+    {...fingerprintRecord,id:'old',model:'prefix/GPT-6-astra',source:'manual'},
+    {...fingerprintRecord,id:'different',model:'another',source:'patrol-probe'},
+    {...fingerprintRecord,id:'new',model:'gpt-6.1-sol',source:'patrol-idle'},
+  ]};
+  const inventory = [
+    apiCredential, {...apiCredential,id:'two',provider_name:'second',disabled:true,fingerprints:[]},
+    {...apiCredential,id:'third',base_url:'https://provider.test/v2',fingerprints:[]},
+    {...apiCredential,id:'fourth',provider:'claude',fingerprints:[]},
+    ...['file-a','file-b'].map(id => ({id,source:'auth_files',provider:'codex',plan_type:'plus',email:'<account>',fingerprints:[]})),
+  ];
+  run(`const savedFingerprintState = {credentials, models:catalogCache.models, filter:credentialFilter.type, model:$('fingerprint-model').value};
+    credentials=${JSON.stringify(inventory)}; credentialFilter.type='all';
+    catalogCache.models={ids:['gpt-6.1-sol','another']}; $('fingerprint-model').value='gpt-6.1-sol';
+    fingerprintExpanded.clear(); renderFingerprint();`);
+  const channels = () => plain(run('fingerprintChannels(visibleCredentials("fingerprint")).map(c=>c.members.map(a=>a.id))'));
+  assert.deepEqual(channels(), [['file-a'],['file-b'],['one/&','two'],['third'],['fourth']]);
+  const firstCard = () => run('fingerprintChannel(fingerprintChannels([credentials[0],credentials[1]])[0])');
+  const channelHTML = firstCard();
+  assert(channelHTML.includes('provider.test') && channelHTML.includes('&lt;group&gt;') && channelHTML.includes('&lt;masked&gt;'));
+  assert(!/hidden=1|ignored|<masked>|<group>/.test(channelHTML));
+  assert.equal((channelHTML.match(/data-fingerprint-select=/g)||[]).length, 2);
+  assert.equal((channelHTML.match(/data-credential-field="disabled"/g)||[]).length, 2);
+  assert(!channelHTML.includes('data-fingerprint-detail'));
+  assert.match(channelHTML, /data-fingerprint-run="two"[^>]+disabled/);
+  assert.match(channelHTML, /data-fingerprint-run="one\/&amp;" data-fingerprint-model="another"/);
+  assert.equal(element('fingerprint-run-batch').innerHTML.includes('全部 (5)'), true);
+  assert.deepEqual(plain(run('fingerprintEntries(credentials[0]).map(e=>e.records.map(r=>r.id))')), [['new','old'],['different']]);
+  const fingerprintClick = (attrs, row) => element('fingerprint-rows').listeners.click({target:{closest(selector) {
+    if (selector === '[data-row]') return row && {dataset:{row}};
+    const attr = selector.slice(1,-1);
+    return attr in attrs ? {getAttribute:()=>attrs[attr]} : null;
+  }}});
+  const entryKey = JSON.stringify(['one/&','gpt-6-astra']);
+  fingerprintClick({},entryKey);
+  const opened = firstCard();
+  assert(opened.includes('data-fingerprint-credential="one/&amp;"') && opened.includes('巡检·空闲定时'));
+  assert(opened.indexOf('data-fingerprint-detail="new"') < opened.indexOf('data-fingerprint-detail="old"'));
+  assert(!opened.includes('data-fingerprint-detail="different"'));
+  run('pruneFingerprintEntries(); renderFingerprint()');
+  assert.equal(firstCard(), opened, 'polling keeps the right history expanded');
+  run(`credentials[0].running={test:'fingerprint',model:'another',done:1,total:3}`);
+  assert.equal(firstCard().match(/data-fingerprint-cancel=/g).length, 1);
+  assert.match(firstCard(), /data-fingerprint-run="one\/&amp;"[^>]*disabled/);
+  run(`delete credentials[0].running; catalogCache.models.ids.pop()`);
+  assert.match(firstCard(), /data-fingerprint-model="another"[^>]*disabled/);
+  run(`catalogCache.models.ids.push('another'); credentialFilter.type='auth_files:codex'; renderFingerprint()`);
+  assert.deepEqual(channels(), [['file-a'],['file-b']]);
+  assert(run(`fingerprintChannel(fingerprintChannels(visibleCredentials('fingerprint'))[0])`).includes('plan-plus'));
+  run(`patrolStatus={config:{enabled:true,model:'gpt-6-astra',daily_budget_usd:0,probe_interval:3600000000000},spent_usd:0.123,telegram_configured:true,
+    bank_built_at:'2026-01-02T00:00:00Z',rounds:[{lane:'probe',name:'<probe>',verdicts:['other','match'],others:['<other>'],cost_usd:0.04}]}; renderPatrol()`);
+  assert.match(element('fingerprint-stats').innerHTML, /\$0\.123.*不限额.*2026-01-02.*2 个模型.*TG 已配置/);
+  element('fingerprint-patrol-toggle').listeners.click();
+  run('renderPatrol()');
+  assert.equal(element('fingerprint-patrol').hidden,false);
+  assert.match(element('fingerprint-patrol').innerHTML, /备选每 60 分钟.*[\s\S]*&lt;probe&gt;.*备选[\s\S]*&lt;other&gt; · 一致/);
+  run(`patrolStatus=null; renderPatrol()`);
+  assert.equal(element('fingerprint-patrol-toggle').hidden,true);
+  assert(!element('fingerprint-stats').innerHTML.includes('TG'));
+  run(`showFingerprintDetail({...credentials[0].fingerprints[1],style:'workbench',samples:[{
+    language:'zh',attempts:2,parsed_numbers:100,expected_count:100,instructions:'<instruction>',prompt:'<prompt>',text:'<answer>',
+    verdict:{kind:'close',top:'<top>',margin:0.12,expected_rank:2}}]})`);
+  const detail = element('fingerprint-detail-body').innerHTML;
+  for (const part of ['巡检·备选','工作台样式','分不开','&lt;instruction&gt;','&lt;prompt&gt;','&lt;answer&gt;','&lt;top&gt;','0.120 分','第 2 名','2 次请求']) assert(detail.includes(part),part);
+  assert(!/NaN|undefined|<answer>/.test(detail));
+  run(`credentials=savedFingerprintState.credentials; catalogCache.models=savedFingerprintState.models;
+    credentialFilter.type=savedFingerprintState.filter; $('fingerprint-model').value=savedFingerprintState.model;
+    pruneFingerprintEntries()`);
+  assert.equal(run('fingerprintExpanded.size'),0);
   filter({type:'auth_files:codex'});
   run(`credentials = [
     {id:'codex',source:'auth_files',provider:'codex'},
@@ -581,6 +675,27 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   assert.equal(run(`submitted`), false);
   assert(element('flash .notice-message').textContent.includes('重新选择'));
   assert.equal(run(`pending`), false);
+  element('fingerprint-toolbar').reportValidity = () => true;
+  element('fingerprint-concurrency').value = '2';
+  run(`const fingerprintCalls = [];
+    catalogCache.models.ids.push('historical-model'); fillModels(); $('fingerprint-model').value='available-model';
+    api = async (path, options = {}) => {
+      if (path.startsWith('/v0/management/auth-files/models?')) return {models:[{id:'historical-model'},{id:'available-model'}]};
+      if (path.endsWith('/state')) return ${JSON.stringify(validState)};
+      if (path.endsWith('/patrol')) throw new Error('offline');
+      fingerprintCalls.push([path,options.method,options.body]);
+      return {started:1};
+    };`);
+  await fingerprintClick({'data-fingerprint-run':'valid-state','data-fingerprint-model':'historical-model'});
+  await fingerprintClick({'data-fingerprint-cancel':'valid-state'});
+  await fingerprintClick({'data-fingerprint-run':'valid-state'});
+  const postRun = model => [run('BASE')+'/fingerprint/run','POST',{
+    credential_ids:['valid-state'],model,concurrency:2,model_catalog:{'valid-state':['available-model','historical-model']},
+  }];
+  assert.deepEqual(plain(run('fingerprintCalls')), [
+    postRun('historical-model'),[run('BASE')+'/cancel','POST',{credential_ids:['valid-state']}],postRun('available-model'),
+  ], 'repeat, cancel and test use the real credential id and the intended model');
+  assert.equal(element('fingerprint-model').value,'available-model');
   run(`var statusServer = ${JSON.stringify(validState)}, statusCalls = [];
     api = async (path, options = {}) => {
       if (path.endsWith('/state')) return JSON.parse(JSON.stringify(statusServer));
@@ -618,5 +733,5 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   assert.equal(element('login-error').textContent, 'Expired');
   assert.equal(element('login-form').hidden, false, 'an expired management key returns to manual login');
   assert(!element('fingerprint-rows').innerHTML.includes('data-fingerprint-run'));
-  console.log('UI checks passed: identities, filters, plans, enable switches, catalog recovery, fingerprint detection results and controls, refresh, panel authentication and themes, login reset, notices, metrics.');
+  console.log('UI checks passed: identities, filters, plans, enable switches, catalog recovery, fingerprint channels, per-model history, details, patrol, run and cancel, refresh, panel authentication and themes, login reset, notices, metrics.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

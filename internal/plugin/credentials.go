@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -91,8 +92,16 @@ func syncCredentialsResponse(body []byte) managementResponse {
 		}
 	}
 	mu.Lock()
-	configuredCredentials = next
-	mu.Unlock()
+	defer mu.Unlock()
+	loadPatrolLocked()
+	if !maps.Equal(configuredCredentials, next) {
+		previous := configuredCredentials
+		configuredCredentials = next
+		if err := savePatrolLocked(); err != nil {
+			configuredCredentials = previous
+			return jsonError(http.StatusInternalServerError, "无法保存凭据清单，请检查插件目录权限和剩余空间")
+		}
+	}
 	return jsonResponse(http.StatusOK, map[string]int{"synced": len(next)})
 }
 

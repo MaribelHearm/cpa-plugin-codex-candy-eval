@@ -301,20 +301,26 @@ func loadPatrolLocked() {
 	}
 }
 
-func savePatrolLocked() {
-	patrol.Configured = patrol.Configured[:0]
+func savePatrolLocked() error {
+	s := patrol
+	s.Configured = make([]credential, 0, len(configuredCredentials))
 	for _, c := range configuredCredentials {
-		patrol.Configured = append(patrol.Configured, c)
+		s.Configured = append(s.Configured, c)
 	}
-	slices.SortFunc(patrol.Configured, func(a, b credential) int { return strings.Compare(a.ID, b.ID) })
-	raw, err := json.MarshalIndent(patrol, "", " ")
+	slices.SortFunc(s.Configured, func(a, b credential) int { return strings.Compare(a.ID, b.ID) })
+	raw, err := json.MarshalIndent(s, "", " ")
 	if err != nil {
-		return
+		return err
 	}
 	tmp := patrolPath + ".tmp"
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, patrolPath)
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
 	}
+	if err := os.Rename(tmp, patrolPath); err != nil {
+		return err
+	}
+	patrol.Configured = s.Configured
+	return nil
 }
 
 // configurePatrol applies the plugin config from plugin.register or plugin.reconfigure.
@@ -329,11 +335,17 @@ func configurePatrol(configYAML []byte) {
 		patrolCfgError = ""
 	}
 	patrolCfg = c
+	loadWatchLocked()
 	if patrolStop != nil {
 		patrolStop()
 		patrolStop = nil
 	}
-	if c.Enabled && runCtx.Err() == nil {
+	startPatrolLoopLocked()
+	mu.Unlock()
+}
+
+func startPatrolLoopLocked() {
+	if patrolStop == nil && (patrolCfg.Enabled || hasScheduleLocked()) && runCtx.Err() == nil {
 		ctx, cancel := context.WithCancel(runCtx)
 		patrolStop = cancel
 		tasks.Add(1)
@@ -342,7 +354,6 @@ func configurePatrol(configYAML []byte) {
 			patrolLoop(ctx)
 		}()
 	}
-	mu.Unlock()
 }
 
 // probeWindows holds, per credential, when its probe rounds ran, so the usage observer can skip the
@@ -392,6 +403,14 @@ func probeUsageLocked(authID string, at time.Time) bool {
 
 // usageRecord holds the fields of CPA's usage record the patrol reads.
 type usageRecord struct {
+	Model, Alias, Provider string
+	AccessProvider         string
+	IsNativeKey            bool
+	Latency, TTFT          time.Duration
+	Detail                 struct {
+		InputTokens, OutputTokens, ReasoningTokens         int64
+		CachedTokens, CacheReadTokens, CacheCreationTokens int64
+	}
 	AuthID      string
 	SessionID   string
 	APIKey      string
@@ -399,9 +418,8 @@ type usageRecord struct {
 	Failed      bool
 }
 
-// handleUsage notes real traffic on each credential. Requests the plugin sends itself come through the
-// host without a client API key, and fall inside a probe window of their credential; neither counts.
-// Real traffic during a probe round is missed too, which only delays the busy lane by one round.
+// Host model calls have no authenticated client. Older hosts may omit the access provider, so
+// their ambiguous events still use the credential's probe window.
 func handleUsage(raw []byte) {
 	var r usageRecord
 	if json.Unmarshal(raw, &r) != nil || r.AuthID == "" || strings.TrimSpace(r.APIKey) == "" {
@@ -414,8 +432,12 @@ func handleUsage(raw []byte) {
 	mu.Lock()
 	defer mu.Unlock()
 	loadPatrolLocked()
-	if probeUsageLocked(r.AuthID, at) {
+	if !r.IsNativeKey && r.AccessProvider == "" && probeUsageLocked(r.AuthID, at) {
 		return
+	}
+	observeLocked(r, at)
+	if !r.Failed {
+		updateTrafficLocked(r, at)
 	}
 	if at.After(patrol.LastTraffic[r.AuthID]) {
 		patrol.LastTraffic[r.AuthID] = at
@@ -464,6 +486,9 @@ func budgetLeftLocked(now time.Time, c patrolConfig) bool {
 	if d := dayOf(now); patrol.Day != d {
 		patrol.Day, patrol.SpentUSD = d, 0
 	}
+	if watch.Budget != nil {
+		return patrol.SpentUSD < *watch.Budget
+	}
 	return c.DailyBudgetUSD <= 0 || patrol.SpentUSD < c.DailyBudgetUSD
 }
 
@@ -483,7 +508,13 @@ func patrolLoop(ctx context.Context) {
 	ticker := time.NewTicker(patrolTick)
 	defer ticker.Stop()
 	for {
-		patrolStep(ctx)
+		mu.Lock()
+		enabled := patrolCfg.Enabled
+		mu.Unlock()
+		if enabled {
+			patrolStep(ctx)
+		}
+		watchStep(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -547,6 +578,9 @@ func patrolRun(ctx context.Context, auth credential, lane string, c patrolConfig
 	mu.Lock()
 	now := patrolNow()
 	// A round starts while today's estimate is under budget, so the budget is overshot by at most one round.
+	if watch.Budget != nil {
+		c.DailyBudgetUSD = *watch.Budget
+	}
 	if !budgetLeftLocked(now, c) {
 		notify := patrol.BudgetHitDay != patrol.Day
 		patrol.BudgetHitDay = patrol.Day
@@ -712,10 +746,13 @@ func patrolStatusResponse() managementResponse {
 	c := patrolCfg
 	now := patrolNow()
 	budgetLeftLocked(now, c)
+	if watch.Budget != nil {
+		c.DailyBudgetUSD = *watch.Budget
+	}
 	state := patrol
 	state.Configured = nil
 	rounds := slices.Clone(state.Rounds)
-	mu.Unlock()
+	defer mu.Unlock()
 	busyIDs := []string{}
 	for id, at := range state.LastTraffic {
 		if now.Sub(at) <= c.BusyWindow {

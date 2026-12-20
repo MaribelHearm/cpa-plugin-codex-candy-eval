@@ -60,6 +60,8 @@ type fingerprintRecord struct {
 	Style            string                   `json:"style,omitempty"`
 	Effort           string                   `json:"effort,omitempty"`
 	Source           string                   `json:"source,omitempty"`
+	Target           *trafficTarget           `json:"traffic_target,omitempty"`
+	Independent      bool                     `json:"independent,omitempty"`
 	Samples          []fingerprintSample      `json:"samples"`
 	Attribution      *fingerprint.Attribution `json:"attribution,omitempty"`
 	// Verdicts lists each sample's verdict kind in order (match, close, other, not_model, invalid), so
@@ -89,6 +91,11 @@ type fingerprintRunRequest struct {
 // fingerprintOptions shape one detection round.
 type fingerprintOptions struct {
 	Model           string
+	RequestModel    string
+	EntryID         string
+	Target          *trafficTarget
+	DirectBase      string
+	DirectKey       string
 	Style           string
 	Effort          string
 	Concurrency     int
@@ -103,7 +110,7 @@ func (o fingerprintOptions) withDefaults() fingerprintOptions {
 	if o.Style == "" {
 		o.Style = styleWorkbench
 	}
-	if o.Style == styleWorkbench && o.Effort == "" {
+	if o.Style == styleWorkbench && o.Effort == "" && o.EntryID == "" {
 		o.Effort = "high"
 	}
 	if o.Concurrency == 0 {
@@ -170,7 +177,7 @@ func runFingerprint(ctx context.Context, auth credential, opts fingerprintOption
 	endProbeWindow := openProbeWindow(auth.ID)
 	defer endProbeWindow()
 	r = fingerprintRecord{record: newRecord(opts.Model, started), DetectorRevision: fingerprint.Revision, BankBuiltAt: fingerprint.BankBuiltAt,
-		Concurrency: opts.Concurrency, Style: opts.Style, Effort: opts.Effort, Source: opts.Source}
+		Concurrency: opts.Concurrency, Style: opts.Style, Effort: opts.Effort, Source: opts.Source, Target: opts.Target, Independent: opts.DirectBase != ""}
 	defer func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -181,7 +188,11 @@ func runFingerprint(ctx context.Context, auth credential, opts fingerprintOption
 			r.Status, r.Error = "failed", fmt.Sprint(recovered)
 		}
 		r.DurationMS = time.Since(started).Milliseconds()
-		records.Fingerprints.add(auth.ID, r)
+		id := auth.ID
+		if opts.EntryID != "" {
+			id = opts.EntryID
+		}
+		records.Fingerprints.add(id, r)
 		_ = saveStateLocked()
 	}()
 	challenges := fingerprint.Challenges()
@@ -216,6 +227,9 @@ func runFingerprint(ctx context.Context, auth credential, opts fingerprintOption
 	workers.Wait()
 
 	expected := fingerprintModelID(opts.Model)
+	if opts.EntryID != "" {
+		expected = opts.Model
+	}
 	var replies []fingerprint.Reply
 	for _, result := range collected {
 		if result.sample.Attempts == 0 {
@@ -273,12 +287,18 @@ func collectFingerprintSample(ctx context.Context, auth credential, opts fingerp
 	var out modelResponse
 	var attempts int
 	var err error
-	if opts.Style == styleCodex {
+	if opts.DirectBase != "" {
+		out, attempts, err = askDirect(ctx, opts.DirectBase, opts.DirectKey, opts.RequestModel, opts.Model, opts.Effort, challenge.Instructions, challenge.Prompt, opts.MaxOutputTokens, opts.Timeout, opts.Attempts, accept)
+	} else if opts.Style == styleCodex {
 		out, attempts, err = askWith(ctx, auth, opts.Model, opts.Timeout, opts.Attempts, accept, func(routed string) (any, http.Header) {
 			return codexTurn(auth.ID, routed, opts.Effort, challenge.Instructions, challenge.Prompt)
 		})
 	} else {
-		out, attempts, err = askWith(ctx, auth, opts.Model, opts.Timeout, opts.Attempts, accept, func(routed string) (any, http.Header) {
+		model := opts.Model
+		if opts.RequestModel != "" {
+			model = opts.RequestModel
+		}
+		out, attempts, err = askWith(ctx, auth, model, opts.Timeout, opts.Attempts, accept, func(routed string) (any, http.Header) {
 			return probeTurn(routed, opts.Effort, challenge.Prompt, opts.MaxOutputTokens, opts.UserAgent)
 		})
 	}

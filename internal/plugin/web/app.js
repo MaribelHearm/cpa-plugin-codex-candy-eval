@@ -56,15 +56,14 @@ function fillModels() {
     fillSelect(id, models, $(id).value || preference(id, DEFAULT_MODEL), DEFAULT_MODEL);
   }
 }
-// Rows are keyed by credential, and an update patches only the markup that changed, so the rest keeps its
+// Rows are keyed by credential or channel, and an update patches only the markup that changed, so the rest keeps its
 // state, such as focus or a loaded preview.
 const renderedLists = new Map();
-function renderList(test, renderRow) {
+function renderList(test, renderRow, visible = visibleCredentials(test), emptyMessage = "") {
   const list = $(test + "-rows"), previous = renderedLists.get(list) || { rows: new Map(), empty: "" };
-  const visible = visibleCredentials(test);
   if (!visible.length) {
     const message = loadController && !credentials.length ? "正在读取凭证和测试记录…" : test === "siwc" ? "没有符合筛选条件的 Codex 认证文件，请调整筛选或在 CPA 中添加凭证。" : "没有符合筛选条件的凭证，请调整筛选或在 CPA 中添加凭证。";
-    const empty = `<div class="empty">${esc(loadError || message)}</div>`;
+    const empty = `<div class="empty">${esc(loadError || emptyMessage || message)}</div>`;
     if (previous.empty !== empty) list.innerHTML = empty;
     renderedLists.set(list, { rows: new Map(), empty });
     return;
@@ -168,13 +167,16 @@ async function load({ refresh = false } = {}) {
     const data = await api(BASE + "/state", { signal: controller.signal });
     if (controller.signal.aborted) return;
     try {
-      patrolStatus = await api(BASE + "/patrol", { signal: controller.signal });
+      const status = await api(BASE + "/patrol", { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      patrolStatus = status;
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof AuthError) throw err;
       patrolStatus = null;
     }
     credentials = stateCredentials(data);
+    setWatch(data.watch);
     pruneCredentialCatalog();
     storageError = data.storage_error || "";
     loadError = "";
@@ -183,7 +185,8 @@ async function load({ refresh = false } = {}) {
     const usable = new Set(credentials.filter(usableCredential).map((a) => a.id));
     const answers = new Set(credentials.flatMap((a) => a.candies.map((r) => answerKey(a.id, r))));
     const pages = new Set(credentials.flatMap((a) => a.pelicans.map((r) => pelicanKey(a.id, r.id))));
-    for (const expanded of [candyExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded]) {
+    pruneFingerprintEntries();
+    for (const expanded of [candyExpanded, pelicanExpanded, siwcExpanded]) {
       for (const id of expanded) if (!ids.has(id)) expanded.delete(id);
     }
     for (const selection of [candySelected, fingerprintSelected, pelicanSelected, siwcSelected]) {
@@ -201,7 +204,7 @@ async function load({ refresh = false } = {}) {
     if (loadController === controller) {
       loadController = null;
       render();
-      pollTimer = setTimeout(load, credentials.some(credentialBusy) ? 2500 : 20000);
+      pollTimer = setTimeout(load, credentials.some(credentialBusy) || watchBusy() ? 2500 : 20000);
     }
   }
 }
@@ -247,6 +250,8 @@ function showLogin(message) {
   }
   resetCatalogCache();
   credentials = [];
+  patrolStatus = null;
+  setWatch(null);
   loadError = storageError = "";
   for (const collection of [candySelected, fingerprintSelected, pelicanSelected, siwcSelected, candyExpanded, fingerprintExpanded, pelicanExpanded, siwcExpanded, candyAnswersExpanded, pelicanPages]) collection.clear();
   for (const id of notices.keys()) setNotice(id, "");
@@ -294,7 +299,7 @@ function switchTab(name) {
 }
 function initializeLayout() {
   $("candy-credentials").innerHTML = credentialCard("candy", ["凭证", "最近一次", "正确率", "最近 20 次"]);
-  $("fingerprint-credentials").innerHTML = credentialCard("fingerprint", ["凭证", "归因结果", "测试模型", "测试时间"]);
+  $("fingerprint-credentials").innerHTML = credentialHeader("fingerprint", `<label class="fingerprint-all"><input id="fingerprint-select-all" type="checkbox">全选凭证</label>`);
   $("pelican-credentials").innerHTML = credentialCard("pelican", ["凭证", "最近一次", "画面"]);
   $("siwc-credentials").innerHTML = credentialCard("siwc", ["凭证", "最近一次", "使用 SIWC"]);
   $("notifications").innerHTML = ["flash", "load-error", "catalog-error", "storage-error"].map((id) => `<div id="${id}" class="global-flash" role="alert" hidden><span class="notice-symbol" aria-hidden="true"></span><span class="notice-message"></span><button class="notice-close" type="button" aria-label="隐藏提示" data-tip>${icon("x")}</button></div>`).join("");
@@ -307,6 +312,7 @@ initializeCopyButtons();
 initializeCandy();
 initializeSIWC();
 initializeFingerprint();
+initializeWatch();
 initializePelican();
 document.querySelectorAll("[data-icon]").forEach((el) => { el.outerHTML = icon(el.dataset.icon, el.dataset.class); });
 

@@ -2,6 +2,8 @@
 
 // Lucide icons (https://lucide.dev, ISC license).
 const ICONS = {
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
   ban: '<circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/>',
   "file-key": '<path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M4 12v6"/><path d="M4 14h2"/><path d="M9.65 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v4"/><circle cx="4" cy="20" r="2"/>',
   "key": '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
@@ -257,10 +259,15 @@ function initializeTips() {
   addEventListener("resize", hideTip);
 }
 
+function credentialHeader(test, title = "<h2>凭证</h2>") {
+  const p = test + "-";
+  return `<div class="section-head credential-head">${title}<label class="switch credential-enabled-filter"><input id="${p}enabled-only" type="checkbox" role="switch"><span>仅启用</span></label><div class="credential-filters"><span id="${p}type-filter" class="native-select credential-filter" ${test === "siwc" ? "hidden" : ""}><select id="${p}credential-type" aria-label="凭证类型"></select></span><span id="${p}plan-filter" class="native-select credential-filter" hidden><select id="${p}credential-plan" aria-label="订阅类型"></select></span></div>
+    <div class="list-actions"><button id="${p}mask" class="btn ghost icon-button" type="button" aria-label="脱敏" data-tip></button><button id="${p}clear" class="btn ghost icon-button" type="button" aria-label="清空${TEST_LABELS[test]}记录" data-tip disabled>${icon("trash-2")}</button></div></div>`;
+}
+
 function credentialCard(test, columns) {
   const p = test + "-";
-  return `<div class="section-head credential-head"><h2>凭证</h2><label class="switch credential-enabled-filter"><input id="${p}enabled-only" type="checkbox" role="switch"><span>仅启用</span></label><div class="credential-filters"><span id="${p}type-filter" class="native-select credential-filter" ${test === "siwc" ? "hidden" : ""}><select id="${p}credential-type" aria-label="凭证类型"></select></span><span id="${p}plan-filter" class="native-select credential-filter" hidden><select id="${p}credential-plan" aria-label="订阅类型"></select></span></div>
-    <div class="list-actions"><button id="${p}mask" class="btn ghost icon-button" type="button" aria-label="脱敏" data-tip></button><button id="${p}clear" class="btn ghost icon-button" type="button" aria-label="清空${TEST_LABELS[test]}记录" data-tip disabled>${icon("trash-2")}</button></div></div>
+  return `${credentialHeader(test)}
     <div class="list-head"><input id="${p}select-all" type="checkbox" aria-label="选择全部可测试凭证">${[...columns, "启用", ""].map((label) => `<div>${label}</div>`).join("")}</div>
     <div id="${p}rows"><div class="empty">正在加载…</div></div>`;
 }
@@ -316,7 +323,7 @@ function bindTestActions({ test, expanded, renderRows, run, showDetail }) {
     if (e.target.closest("label")) return;
     const action = (name) => e.target.closest(`[data-${test}-${name}]`)?.getAttribute(`data-${test}-${name}`);
     const runID = action("run");
-    if (runID) return run({ credential_ids: [runID] });
+    if (runID) return run({ credential_ids: [runID] }, action("model"));
     const cancelID = action("cancel");
     if (cancelID) return update("停止测试失败", () => api(`${BASE}/cancel`, { method: "POST", body: { credential_ids: [cancelID] } }));
     const recordID = action("detail"), credentialID = action("credential");

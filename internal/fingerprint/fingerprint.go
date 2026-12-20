@@ -29,16 +29,32 @@ var templatesJSON []byte
 //go:embed data/LICENSE
 var License string
 
-// BankBuiltAt identifies the reference bank build, e.g. 2026-12-08T16:48:54.050Z.
-var BankBuiltAt = func() string {
-	var bank struct {
-		BuiltAt string `json:"built_at"`
-	}
+type bankMetadata struct {
+	BuiltAt string `json:"built_at"`
+	Models  []struct {
+		ID string `json:"id"`
+	} `json:"models"`
+}
+
+var bank = func() bankMetadata {
+	var bank bankMetadata
 	if err := json.Unmarshal(bankJSON, &bank); err != nil || bank.BuiltAt == "" {
 		panic("fingerprint: bundled bank has no built_at")
 	}
-	return bank.BuiltAt
+	return bank
 }()
+
+// BankBuiltAt identifies the reference bank build, e.g. 2026-12-08T16:48:54.050Z.
+var BankBuiltAt = bank.BuiltAt
+
+// ModelIDs lists the candidates in the bundled bank, independent of the CPA model catalog.
+func ModelIDs() []string {
+	ids := make([]string, len(bank.Models))
+	for i, m := range bank.Models {
+		ids[i] = m.ID
+	}
+	return ids
+}
 
 // Revision is stored with every record so results stay tied to the bank that scored them.
 var Revision = "lmfpd-bank " + BankBuiltAt
@@ -216,10 +232,10 @@ func Analyze(replies []Reply) *Attribution {
 type Verdict struct {
 	// Kind is match (expected model ranks first), close (another model leads by less than CloseMargin),
 	// other (another model leads clearly), not_model (the numbers do not look model-made) or invalid.
-	Kind      string  `json:"kind"`
-	Top       string  `json:"top,omitempty"`
-	TopName   string  `json:"top_name,omitempty"`
-	TopScore  float64 `json:"top_score,omitempty"`
+	Kind     string  `json:"kind"`
+	Top      string  `json:"top,omitempty"`
+	TopName  string  `json:"top_name,omitempty"`
+	TopScore float64 `json:"top_score,omitempty"`
 	// Margin is the top score minus the expected model's score; 0 for a match.
 	Margin       float64 `json:"margin"`
 	ExpectedRank int     `json:"expected_rank,omitempty"`
@@ -268,12 +284,6 @@ func Judge(reply Reply, expected string) Verdict {
 // Known reports whether the bundled bank holds a model id, so callers can tell a model the bank cannot
 // judge from a mismatch.
 func Known(model string) bool {
-	var bank struct {
-		Models []struct {
-			ID string `json:"id"`
-		} `json:"models"`
-	}
-	_ = json.Unmarshal(bankJSON, &bank)
 	for _, m := range bank.Models {
 		if m.ID == model {
 			return true
