@@ -1,9 +1,11 @@
 package plugin
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -41,11 +43,48 @@ type observation struct {
 	Failed    bool      `json:"failed"`
 }
 
-// The in-memory window and session aliases expire with the plugin instance.
 const observationLimit = 300
 
 var observations []observation
 var sessionSeed = maphash.MakeSeed()
+
+// Only hot-swap builds opt into a one-shot, private tmpfs handoff. The alias seed never leaves its instance.
+var observationHandoff string
+
+func takeObservationsLocked() {
+	if observationHandoff == "" || !watch.Observe.Enabled || len(observations) != 0 {
+		return
+	}
+	info, err := os.Lstat(observationHandoff)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 1<<20 {
+		return
+	}
+	if age := time.Since(info.ModTime()); age < 0 || age > time.Minute {
+		return
+	}
+	var window struct {
+		Revision uint64        `json:"revision"`
+		Samples  []observation `json:"samples"`
+	}
+	raw, err := os.ReadFile(observationHandoff)
+	if err != nil || json.Unmarshal(raw, &window) != nil || window.Revision != watch.Revision || len(window.Samples) > observationLimit {
+		return
+	}
+	for _, x := range window.Samples {
+		if !slices.Contains(watch.Observe.Targets, x.trafficTarget) || x.At.IsZero() || x.At.After(time.Now()) || len(x.Session) != 16 {
+			return
+		}
+	}
+	if os.Remove(observationHandoff) != nil {
+		return
+	}
+	observations = window.Samples
+	for _, x := range observations {
+		if !x.Failed {
+			updateTrafficLocked(usageRecord{AuthID: x.AuthID, Model: x.Model}, x.At)
+		}
+	}
+}
 
 func observeLocked(r usageRecord, at time.Time) {
 	if !watch.Observe.Enabled || strings.TrimSpace(r.SessionID) == "" {

@@ -2,6 +2,8 @@
 const FINGERPRINT_CONFIG = /*FINGERPRINT_CONFIG*/{};
 const fingerprintSelected = new Set();
 const fingerprintExpanded = new Set();
+const fullFingerprintHistory = new Set();
+const FINGERPRINT_PREVIEW = 3;
 let patrolStatus = null;
 const VERDICT_TEXT = { match: "一致", close: "分不开", not_model: "不像模型", invalid: "无效" };
 const LANGUAGE_TEXT = { zh: "中文", en: "英语", ja: "日语", ko: "韩语", fr: "法语", ru: "俄语", de: "德语", es: "西语", pt: "葡语", it: "意语", vi: "越南语" };
@@ -114,6 +116,17 @@ const fingerprintSource = (r) => ({
   manual: "手动", schedule: "定时", "patrol-probe": "巡检·备选", "patrol-busy": "巡检·有流量时", "patrol-idle": "巡检·空闲定时",
 })[r?.source] || r?.source || "";
 
+function fingerprintHistory(key, credentialID, records) {
+  const more = records.length > FINGERPRINT_PREVIEW;
+  const full = more && fullFingerprintHistory.has(key);
+  const visible = full ? records : records.slice(0, FINGERPRINT_PREVIEW);
+  const cards = visible.map(r => historyEntry("fingerprint", credentialID, r, fingerprintOutcome(r),
+    r.source ? `<span class="tag"><span>${esc(fingerprintSource(r))}</span></span>` : "")).join("");
+  if (!more) return historyPanel(cards);
+  const toggle = `<button type="button" class="btn ghost" data-history-toggle="${esc(key)}" aria-expanded="${full}">${full ? "收起历史" : `展开更早的 ${records.length - FINGERPRINT_PREVIEW} 条`}${icon("chevron-right", "chev")}</button>`;
+  return historyPanel(cards + (full ? toggle : ""), `历史记录 · 共 ${records.length} 条${toggle}`);
+}
+
 function renderFingerprintRow(a) {
   return fingerprintEntries(a).map((entry, i) => fingerprintEntryHTML(a, entry, i === 0)).join("");
 }
@@ -142,8 +155,6 @@ function fingerprintEntryHTML(a, { key, model, candidate, records, progress }, p
     button = `<button class="btn ghost" type="button" data-fingerprint-run="${esc(a.id)}" data-fingerprint-model="${esc(model)}" ${reason ? disabledFor(reason) : `data-tip="使用当前并发复测 ${esc(model)}"`}>${icon("repeat")}复测</button>`;
   }
   const source = progress ? "进行中" : fingerprintSource(last) || "—";
-  const history = () => historyPanel(records.map(r => historyEntry("fingerprint", a.id, r, fingerprintOutcome(r),
-    r.source ? `<span class="tag"><span>${esc(fingerprintSource(r))}</span></span>` : "")).join(""));
   return `<div class="row ${open ? "open" : ""}"><div class="list-row row-main" data-row="${esc(key)}">
     ${select}<div class="credential">
       <button class="toggle" type="button" aria-expanded="${open}">${icon("chevron-right", "chev")}<span class="${name ? "name" : "entry-model"}">${esc(name || request || "未选择模型")}</span></button>
@@ -153,7 +164,7 @@ function fingerprintEntryHTML(a, { key, model, candidate, records, progress }, p
     <div class="latest">${progress ? collectionOutcome(progress) : fingerprintOutcome(last)}</div>
     <div class="row-meta"><div class="fingerprint-source">${esc(source)}${last && last.model !== request && !progress ? `<div class="meta mono">${esc(last.model)}</div>` : ""}</div>
       ${listTime(!progress && last?.time)}${primary ? credentialSwitch(a, "disabled") : '<span class="switch-placeholder"></span>'}</div>
-    ${button}</div>${open ? history() : ""}</div>`;
+    ${button}</div>${open ? fingerprintHistory(key, a.id, records) : ""}</div>`;
 }
 
 function renderPatrol() {
@@ -198,6 +209,9 @@ function renderPatrol() {
 }
 
 function renderFingerprint() {
+  for (const key of fullFingerprintHistory) {
+    if (!fingerprintExpanded.has(key) && !watchExpanded.has(key)) fullFingerprintHistory.delete(key);
+  }
   renderWatch();
   renderPatrol();
   renderSelection("fingerprint", fingerprintSelected, "测试");
@@ -255,6 +269,15 @@ function initializeFingerprint() {
     const panel = $("fingerprint-patrol");
     panel.hidden = !panel.hidden;
     $("fingerprint-patrol-toggle").setAttribute("aria-expanded", !panel.hidden);
+  });
+  $("fingerprint-panel").addEventListener("click", event => {
+    const button = event.target.closest("[data-history-toggle]");
+    if (!button) return;
+    const key = button.dataset.historyToggle, panel = button.closest(".history-panel");
+    const closing = fullFingerprintHistory.delete(key);
+    if (!closing) fullFingerprintHistory.add(key);
+    renderFingerprint();
+    if (closing) panel.querySelector("[data-history-toggle]").focus();
   });
   $("fingerprint-model").addEventListener("change", renderFingerprint);
   $("fingerprint-concurrency").addEventListener("change", () => { $("fingerprint-concurrency").value = fingerprintConcurrency(); });

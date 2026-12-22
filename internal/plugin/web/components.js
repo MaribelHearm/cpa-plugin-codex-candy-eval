@@ -161,8 +161,8 @@ function historyCard(r, contentHTML, extraMetaHTML = "") {
 function historyEntry(test, credentialID, r, outcomeHTML, extraMetaHTML = "") {
   return historyCard(r, `${outcomeHTML}<button class="btn ghost" type="button" data-${test}-detail="${esc(r.id)}" data-${test}-credential="${esc(credentialID)}">${icon("chart")}查看详情</button>`, extraMetaHTML);
 }
-function historyPanel(entries) {
-  return `<div class="history-panel"><div class="history-title">历史记录</div><div class="result-history">${entries || `<div class="none">暂无记录</div>`}</div></div>`;
+function historyPanel(entries, titleHTML = "历史记录") {
+  return `<div class="history-panel"><div class="history-title">${titleHTML}</div><div class="result-history">${entries || `<div class="none">暂无记录</div>`}</div></div>`;
 }
 // Lists carry record summaries; a detail dialog loads its full record.
 async function openResultDetail(test, credentialID, recordID, showDetail) {

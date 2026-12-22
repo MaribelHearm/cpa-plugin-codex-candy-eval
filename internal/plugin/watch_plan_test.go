@@ -129,6 +129,47 @@ func TestScheduledProviderTraffic(t *testing.T) {
 	}
 }
 
+func TestObservationHandoff(t *testing.T) {
+	setupWatch(t)
+	testClock(t)
+	observationHandoff = t.TempDir() + "/window"
+	t.Cleanup(func() { observationHandoff = "" })
+	target := trafficTarget{"seat", "gpt"}
+	watch.Observe = observationConfig{Enabled: true, Targets: []trafficTarget{target}}
+	watch.Revision = 3
+	modelTraffic[target] = time.Time{}
+	at := time.Now().Add(-time.Minute)
+	x := observation{trafficTarget: target, At: at, Session: "0000000000000001"}
+	y := x
+	y.Failed, y.At = true, at.Add(time.Second)
+	write := func(revision int, samples ...observation) {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"revision": revision, "samples": samples})
+		if err != nil || os.WriteFile(observationHandoff, data, 0o600) != nil {
+			t.Fatal("write handoff")
+		}
+	}
+	write(2, x)
+	takeObservationsLocked()
+	other := x
+	other.Model = "other"
+	write(3, x, other)
+	takeObservationsLocked()
+	write(3, x, y)
+	if err := os.Chtimes(observationHandoff, at, at); err != nil {
+		t.Fatal(err)
+	}
+	takeObservationsLocked()
+	if len(observations) != 0 || !modelTraffic[target].IsZero() {
+		t.Fatal("accepted mismatched or stale handoff")
+	}
+	write(3, x, y)
+	takeObservationsLocked()
+	if _, err := os.Stat(observationHandoff); !os.IsNotExist(err) || len(observations) != 2 || !modelTraffic[target].Equal(at) {
+		t.Fatal("expected one-shot transfer and last successful traffic time")
+	}
+}
+
 func TestObserveUsagePrivacy(t *testing.T) {
 	setupWatch(t)
 	testClock(t)

@@ -257,6 +257,10 @@ details.problem[open] summary .chev, .row.open .toggle .chev { transform: rotate
 .history-title { padding: 0 0 8px; color: var(--muted); font-size: 12px; }
 .result-history { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px; }
 .result-history > .none { grid-column: 1 / -1; padding: 4px 0; text-align: center; }
+#fingerprint-panel .history-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.result-history > [data-history-toggle] { grid-column: 1 / -1; justify-self: center; }
+[data-history-toggle] .chev { transform: rotate(90deg); }
+[data-history-toggle][aria-expanded="true"] .chev { transform: rotate(-90deg); }
 .history-card { --outcome-size: 30px; min-width: 0; background: var(--history-bg); border: 1px solid var(--control-line); border-radius: 10px; overflow: clip; }
 .record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--muted); font-size: 12px; }
 .history-card-head { padding: 8px 12px; background: var(--history-head-bg); border-bottom: 1px solid var(--control-line); }
@@ -317,6 +321,8 @@ dialog::backdrop { background: rgb(0 0 0 / 35%); }
 #watch-stats { padding: 12px 16px; overflow-wrap: anywhere; }
 #watch h2 { font-size: 15px; margin: 0; }
 #watch .watch-divider { margin: 22px 0 10px; }
+#observe-results .patrol-table { max-height: 50vh; }
+#observe-results th { position: sticky; top: 0; z-index: 1; background: var(--history-bg); }
 #watch-rows { --list-columns: minmax(0, 1fr) minmax(0, 1.2fr) 96px 84px var(--switch-width) 171px; }
 #watch-rows .list-head > :nth-child(2) { padding-left: 0; }
 #watch-rows .list-head > :first-child { padding-left: var(--credential-indent); }

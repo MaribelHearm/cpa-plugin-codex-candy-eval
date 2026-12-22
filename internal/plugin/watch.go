@@ -87,6 +87,7 @@ func loadWatchLocked() {
 	}
 	watch = w
 	indexTrafficLocked()
+	takeObservationsLocked()
 }
 func storeWatch(w watchFile) error {
 	data, err := json.Marshal(w)

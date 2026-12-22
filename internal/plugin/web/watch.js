@@ -35,8 +35,6 @@ function watchRow(c, e, accountBlocked) {
     }
     if (auto.target.auth_id && !credentials.some(a => a.id === auto.target.auth_id)) tags.push("流量凭据已移除");
   }
-  const history = () => historyPanel([...records].reverse().map(r => historyEntry("fingerprint", e.id, r, fingerprintOutcome(r),
-    r.source ? `<span class="tag"><span>${esc(fingerprintSource(r))}</span></span>` : "")).join(""));
   return `<div class="row ${open ? "open" : ""}" data-entry="${esc(e.id)}"><div class="list-row row-main">
     <div class="credential"><button type="button" class="toggle" aria-expanded="${open}">${icon("chevron-right", "chev")}<span class="entry-model fingerprint-private">${esc(e.name || e.request_model || e.model)}</span></button>
       <div class="api-key mono">${esc(e.request_model || e.model)}${e.request_model && e.request_model !== e.model ? ` · 按 ${esc(e.model)} 判` : ""}</div>
@@ -45,7 +43,7 @@ function watchRow(c, e, accountBlocked) {
     <div class="row-meta"><div class="fingerprint-source">${esc(schedule)}${e.enabled && scheduled && e.next_run && !paused ? `<div>下次 ${esc(fmtTime(e.next_run, false))}</div>` : ""}<div>${esc(fingerprintSource(last))}</div></div>${listTime(e.last_run || last?.time)}
       <label class="switch"><input type="checkbox" role="switch" aria-label="启用此条目" ${e.enabled ? "checked" : ""} ${pending || running || watchState.error ? "disabled" : ""}></label></div>
     <div class="list-actions">${running ? watchButton("cancel", "停止", running.cancelling) : watchButton("run", "测试", !e.enabled || accountBlocked || (api && !e.has_key))}${watchButton("entry", "编辑", running)}${watchButton("delete_entry", "删除", running)}</div>
-    </div>${open ? history() : ""}</div>`;
+    </div>${open ? fingerprintHistory(e.id, e.id, [...records].reverse()) : ""}</div>`;
 }
 
 function watchChannel(c) {
@@ -71,7 +69,7 @@ function renderWatch() {
   const { channels, spent, budget, telegram_configured, error } = watchState;
   const status = budget === 0 ? "API 定时已暂停" : watchPaused() ? "今日预算已用完" : "含已有巡检";
   $("watch-stats").innerHTML = `<span>${icon("wallet")}API 今日估算 <b class="mono">$${spent.toFixed(3)}</b> / $${budget} · ${status}</span><span>${icon("bell")}TG ${telegram_configured ? "已配置" : "未配置"}</span>${error ? `<span class="detail-warning" role="alert">${esc(error)}</span>` : ""}`;
-  for (const b of document.querySelectorAll("#watch > .fingerprint-controls button")) b.disabled = pending || !!error;
+  for (const b of document.querySelectorAll("#watch > .fingerprint-controls [data-watch]")) b.disabled = pending || !!error;
   renderList("watch", watchChannel, channels, "还没有独立渠道，点「添加渠道」开始。");
 }
 
@@ -221,6 +219,11 @@ function openWatch(action, c, e) {
 }
 
 function initializeWatch() {
+  $("observe-toggle").onclick = () => {
+    const box = $("observe-results");
+    box.hidden = !box.hidden;
+    renderObservations();
+  };
   $("observe-session").onchange = renderObservations;
   const dialog = $("watch-dialog");
   for (const id of ["watch-close", "watch-cancel"]) $(id).onclick = () => dialog.close();
@@ -243,7 +246,7 @@ function initializeWatch() {
     }
     if (e && target.closest(".row-main")) {
       watchExpanded.has(e.id) ? watchExpanded.delete(e.id) : watchExpanded.add(e.id);
-      renderWatch();
+      renderFingerprint();
     }
   });
   $("watch-rows").addEventListener("change", event => {

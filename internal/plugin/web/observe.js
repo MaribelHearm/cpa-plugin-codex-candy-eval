@@ -65,12 +65,18 @@ function observationMatch(probes, x) {
 }
 
 function renderObservations() {
-  const o = watchState?.observe, box = $("observe-results");
+  const o = watchState?.observe, box = $("observe-results"), toggle = $("observe-toggle");
   const rows = watchState?.samples || [];
   $("observe-status").textContent = o?.enabled ? `已开启 · ${o.targets.length} 个目标 · ${rows.length} 条指标` : "未开启";
-  box.hidden = !o?.enabled;
+  toggle.hidden = !o?.enabled;
+  if (toggle.hidden) {
+    box.hidden = true;
+    $("observe-session").innerHTML = "";
+  }
+  toggle.setAttribute("aria-expanded", !box.hidden);
+  toggle.textContent = box.hidden ? "展开指标" : "收起指标";
   if (box.hidden) {
-    $("observe-body").innerHTML = $("observe-session").innerHTML = "";
+    $("observe-body").innerHTML = "";
     return;
   }
   const select = $("observe-session"), current = select.value;

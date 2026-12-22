@@ -90,7 +90,10 @@
           <section class="card fingerprint-controls">
             <div class="fingerprint-overview">
               <h2>长会话观测</h2><span id="observe-status" class="meta"></span>
-              <div class="list-actions"><button class="btn ghost" data-watch="observe" type="button">观测设置</button></div>
+              <div class="list-actions">
+                <button id="observe-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="observe-results" hidden>展开指标</button>
+                <button class="btn ghost" data-watch="observe" type="button">观测设置</button>
+              </div>
             </div>
             <div id="observe-results" class="patrol-card" hidden>
               <label class="field"><span class="field-label">按会话筛选</span><span class="native-select"><select id="observe-session"></select></span></label>
