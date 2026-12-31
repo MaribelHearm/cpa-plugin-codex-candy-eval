@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"cpa-codex-candy-eval/internal/cachetrack/abi"
 	"cpa-codex-candy-eval/internal/fingerprint"
 )
 
@@ -401,28 +402,13 @@ func probeUsageLocked(authID string, at time.Time) bool {
 	return !at.Before(w.start.Add(-probeGrace)) && !at.After(w.last.Add(probeGrace))
 }
 
-// usageRecord holds the fields of CPA's usage record the patrol reads.
-type usageRecord struct {
-	Model, Alias, Provider string
-	AccessProvider         string
-	IsNativeKey            bool
-	Latency, TTFT          time.Duration
-	Detail                 struct {
-		InputTokens, OutputTokens, ReasoningTokens         int64
-		CachedTokens, CacheReadTokens, CacheCreationTokens int64
-	}
-	AuthID      string
-	SessionID   string
-	APIKey      string
-	RequestedAt time.Time
-	Failed      bool
-}
+type usageRecord = abi.UsageRecord
 
 // Host model calls have no authenticated client. Older hosts may omit the access provider, so
 // their ambiguous events still use the credential's probe window.
 func handleUsage(raw []byte) {
 	var r usageRecord
-	if json.Unmarshal(raw, &r) != nil || r.AuthID == "" || strings.TrimSpace(r.APIKey) == "" {
+	if json.Unmarshal(raw, &r) != nil {
 		return
 	}
 	at := r.RequestedAt
@@ -431,11 +417,14 @@ func handleUsage(raw []byte) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	loadPatrolLocked()
-	if !r.IsNativeKey && r.AccessProvider == "" && probeUsageLocked(r.AuthID, at) {
+	a, join := matchAttemptLocked(r)
+	internal := a.internal || strings.TrimSpace(r.APIKey) == "" || !r.IsNativeKey && r.AccessProvider == "" && probeUsageLocked(r.AuthID, at)
+	cacheID := recordCacheLocked(r, a, internal)
+	if internal || r.AuthID == "" {
 		return
 	}
-	observeLocked(r, at)
+	loadPatrolLocked()
+	observeLocked(r, at, a, join, cacheID)
 	if !r.Failed {
 		updateTrafficLocked(r, at)
 	}

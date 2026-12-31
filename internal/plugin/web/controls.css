@@ -1,0 +1,30 @@
+/* Base */
+/* CPAMP injects zero-specificity base styles into the pages it embeds. Revert them below <html> so this sheet
+   alone styles the page; SVG icons are left out to keep their presentation attributes. */
+:where(body, body :not(svg, svg *)) { all: revert; }
+* { box-sizing: border-box; }
+.mono, .markdown code { font-family: var(--font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace); font-variant-numeric: tabular-nums; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon { display: block; width: 16px; height: 16px; flex: none; }
+[hidden] { display: none !important; }
+.card { background: var(--surface); border: 1px solid var(--card-line); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: var(--glass); overflow: clip; }
+.btn {
+  --button-bg: var(--accent-soft); --button-hover: var(--accent-soft-hover); --button-ink: var(--accent-ink); --button-line: var(--action-line);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: max(36px, 2em); padding: 0 16px; border-radius: 9px;
+  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--button-ink); font-weight: 600; cursor: pointer; white-space: normal; overflow-wrap: anywhere;
+}
+.btn:hover:not(:disabled) { background: var(--button-hover); border-color: var(--button-hover-line, var(--button-line)); }
+.btn .icon { width: 15px; height: 15px; }
+.btn.ghost { --button-bg: var(--control-bg); --button-hover: var(--control-hover); --button-ink: var(--ink); --button-line: var(--control-line); --button-hover-line: var(--control-hover-line); font-weight: 500; min-height: max(32px, 2em); padding: 0 12px; }
+.btn.ghost .icon { width: 14px; height: 14px; color: var(--muted); }
+.btn.danger { --button-bg: var(--danger-soft); --button-hover: var(--danger-soft-hover); --button-ink: var(--danger-ink); --button-line: var(--danger-line); --button-hover-line: var(--danger-line); }
+.btn:disabled { --button-bg: var(--control-bg); --button-ink: var(--muted); --button-line: var(--control-line); opacity: .6; cursor: default; }
+.btn.icon-button { width: 32px; padding: 0; }
+input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.switch { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.75rem; }
+.switch > input { appearance: none; position: relative; flex: none; width: var(--switch-width); height: 18px; border-radius: 999px; background: color-mix(in srgb, var(--faint) 55%, var(--line)); transition: background .15s; }
+.switch > input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 20%); transition: transform .15s; }
+.switch > input:checked { background: var(--accent); }
+.switch > input:checked::before { transform: translateX(14px); }
+.switch > input:disabled { opacity: .55; cursor: default; }

@@ -1,0 +1,328 @@
+<div class="cache-shell"><svg aria-hidden="true" class="icon-sprite" xmlns="http://www.w3.org/2000/svg"><defs><symbol id="i-grid" viewbox="0 0 24 24"><rect height="7" rx="1.5" width="7" x="3" y="3"></rect><rect height="7" rx="1.5" width="7" x="14" y="3"></rect><rect height="7" rx="1.5" width="7" x="3" y="14"></rect><rect height="7" rx="1.5" width="7" x="14" y="14"></rect></symbol><symbol id="i-layers" viewbox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5"></path></symbol><symbol id="i-list" viewbox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></symbol><symbol id="i-database" viewbox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"></path></symbol><symbol id="i-lock" viewbox="0 0 24 24"><rect height="11" rx="2" width="14" x="5" y="10"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"></path></symbol><symbol id="i-refresh" viewbox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 3M4 16l2 3a7 7 0 0 0 12-2"></path></symbol><symbol id="i-sliders" viewbox="0 0 24 24"><path d="M4 7h8m4 0h4M4 17h2m4 0h10"></path><circle cx="14" cy="7" r="2"></circle><circle cx="8" cy="17" r="2"></circle></symbol><symbol id="i-arrow" viewbox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"></path></symbol><symbol id="i-pulse" viewbox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"></path></symbol></defs></svg>
+<header class="card">
+<nav><a aria-label="缓存概览" class="nav-link active" data-i18n-attr-aria-label="缓存概览" href="#overview"><svg aria-hidden="true" class="icon"><use href="#i-grid"></use></svg><span data-i18n="缓存概览">缓存概览</span></a><a aria-label="模型分析" class="nav-link" data-i18n-attr-aria-label="模型分析" href="#models"><svg aria-hidden="true" class="icon"><use href="#i-layers"></use></svg><span data-i18n="模型分析">模型分析</span></a><a aria-label="请求记录" class="nav-link" data-i18n-attr-aria-label="请求记录" href="#requests"><svg aria-hidden="true" class="icon"><use href="#i-list"></use></svg><span data-i18n="请求记录">请求记录</span></a><a class="nav-link" href="#session-drops"><span data-i18n="会话掉缓存">会话掉缓存</span></a></nav>
+<div class="header-actions"><select aria-label="Language / 语言" id="language-select" title="Language / 语言"><option value="zh">中文</option><option value="en">English</option></select>
+<button class="btn ghost" data-i18n-attr-title="设置保留周期与存储上限" id="settings-btn" title="设置保留周期与存储上限"><svg aria-hidden="true" class="icon"><use href="#i-sliders"></use></svg><span data-i18n="设置">设置</span></button>
+<button class="btn ghost" id="enable-cache" hidden>开启缓存追踪</button></div></header>
+<div role="status" id="cache-message" hidden></div>
+<main><section class="page-intro" id="overview"><p data-i18n="查看每一次请求的缓存表现，快速定位未命中原因。">查看每一次请求的缓存表现，快速定位未命中原因。</p><div class="intro-actions"><label class="switch" data-i18n-attr-title="开启内容指纹以比较同会话的请求差异" title="开启内容指纹以比较同会话的请求差异">
+<span data-i18n="前缀追踪">前缀追踪</span>
+<input id="trace-toggle" type="checkbox"/>
+<span class="badge badge-gray" data-i18n="加载中..." id="trace-status-text">加载中...</span>
+</label><button class="btn ghost" data-i18n-attr-title="重新加载并同步当前配置" id="reload-btn" title="重新加载并同步当前配置"><svg aria-hidden="true" class="icon"><use href="#i-refresh"></use></svg><span data-i18n="重载配置">重载配置</span></button></div></section><div class="status-strip" id="status-summary">
+<div class="status-item" data-i18n-attr-title="CPA请求拦截挂载状态：未开启追踪时将零拷贝忽略Body" title="CPA请求拦截挂载状态：未开启追踪时将零拷贝忽略Body">
+<span data-i18n="采集状态">采集状态</span>
+<strong id="stat-omit-body">-</strong>
+</div>
+<div class="status-item" data-i18n-attr-title="磁盘占用 / 上限" title="磁盘占用 / 上限">
+<span data-i18n="存储用量">存储用量</span>
+<strong id="stat-disk-usage">-</strong>
+</div>
+<div class="status-item" data-i18n-attr-title="记录数与持久化文件数" title="记录数与持久化文件数">
+<span data-i18n="累计记录">累计记录</span>
+<strong id="stat-record-count">-</strong>
+</div>
+</div>
+<!-- Filter Bar -->
+<section class="card filter-bar">
+<div class="filter-group">
+<!-- Time Range Selector -->
+<div class="range-selector" id="range-selector">
+<button class="range-btn active" data-i18n="今日" data-range="today">今日</button>
+<button class="range-btn" data-i18n="昨日" data-range="yesterday">昨日</button>
+<button class="range-btn" data-i18n="1小时" data-range="1h">1小时</button>
+<button class="range-btn" data-i18n="24小时" data-range="24h">24小时</button>
+<button class="range-btn" data-i18n="7天" data-range="7d">7天</button>
+<button class="range-btn" data-i18n="14天" data-range="14d">14天</button>
+<button class="range-btn" data-i18n="30天" data-range="30d">30天</button>
+</div>
+<!-- Kind selector -->
+<select data-i18n-attr-title="记录类型" id="kind-select" title="记录类型">
+<option data-i18n="主调用 (main)" selected="" value="main">主调用 (main)</option>
+<option data-i18n="全部类型 (all)" value="all">全部类型 (all)</option>
+<option data-i18n="压缩轮次 (compact)" value="compact">压缩轮次 (compact)</option>
+<option data-i18n="内部子调用" value="internal_subcall">内部子调用</option>
+<option data-i18n="非生成调用" value="non_generate">非生成调用</option>
+</select>
+<!-- Model filter -->
+<select aria-label="按模型筛选" data-i18n-attr-aria-label="按模型筛选" id="model-select">
+<option data-i18n="全部模型 (All Models)" value="">全部模型 (All Models)</option>
+</select>
+<!-- Provider filter -->
+<select aria-label="按提供商筛选" data-i18n-attr-aria-label="按提供商筛选" id="provider-select">
+<option data-i18n="全部提供商 (All Providers)" value="">全部提供商 (All Providers)</option>
+</select>
+<!-- Status filter -->
+<select aria-label="按请求状态筛选" data-i18n-attr-aria-label="按请求状态筛选" id="status-select">
+<option data-i18n="全部状态" value="all">全部状态</option>
+<option data-i18n="仅命中 (Hit)" value="hit">仅命中 (Hit)</option>
+<option data-i18n="仅未命中 (Miss)" value="miss">仅未命中 (Miss)</option>
+<option data-i18n="执行失败 (Failed)" value="failed">执行失败 (Failed)</option>
+</select>
+</div>
+<div class="filter-group">
+<input aria-label="搜索请求记录" data-i18n-attr-aria-label="搜索请求记录" data-i18n-attr-placeholder="搜索请求、会话或 Trace ID" id="search-input" placeholder="搜索请求、会话或 Trace ID" type="text"/>
+<label class="auto-refresh">
+<input checked="" id="autorefresh-toggle" type="checkbox"/>
+<span data-i18n="自动刷新 (10s)">自动刷新 (10s)</span>
+</label>
+<button class="btn" data-i18n="刷新数据" id="refresh-btn">刷新数据</button>
+</div>
+</section>
+<!-- KPI Cards Grid -->
+<section class="kpi-grid">
+<!-- 1. Token Hit Rate -->
+<div class="card kpi-card metric-1">
+<div class="kpi-title">
+<span data-i18n="Token 命中率">Token 命中率</span>
+<span class="badge badge-primary kpi-caption" data-i18n="缓存读取占比">缓存读取占比</span>
+</div>
+<div class="kpi-value" id="kpi-token-hit-rate">0.0%</div>
+<div class="kpi-sub">
+<div class="kpi-sub-row">
+<span data-i18n="缓存读取:">缓存读取:</span>
+<strong id="kpi-cache-read-tokens">0</strong>
+</div>
+<div class="kpi-sub-row">
+<span data-i18n="有效输入:">有效输入:</span>
+<strong id="kpi-effective-input-tokens">0</strong>
+</div>
+</div>
+</div>
+<!-- 2. Request Hit Rate -->
+<div class="card kpi-card metric-2">
+<div class="kpi-title">
+<span data-i18n="请求命中率">请求命中率</span>
+<span class="badge badge-success kpi-caption" data-i18n="Hit 请求数">Hit 请求数</span>
+</div>
+<div class="kpi-value" id="kpi-request-hit-rate">0.0%</div>
+<div class="kpi-sub">
+<div class="kpi-sub-row">
+<span data-i18n="命中请求:">命中请求:</span>
+<strong id="kpi-hit-requests">0</strong>
+</div>
+<div class="kpi-sub-row">
+<span data-i18n="总请求数:">总请求数:</span>
+<strong id="kpi-total-requests">0</strong>
+</div>
+</div>
+</div>
+<!-- 3. Token Breakdown -->
+<div class="card kpi-card metric-3">
+<div class="kpi-title">
+<span data-i18n="有效输入">有效输入</span>
+<span class="badge badge-gray kpi-caption" data-i18n="上下文记账">上下文记账</span>
+</div>
+<div class="kpi-value" id="kpi-total-tokens-short">0</div>
+<div class="kpi-sub">
+<div class="kpi-sub-row">
+<span data-i18n="缓存写入 (Write):">缓存写入 (Write):</span>
+<strong id="kpi-cache-write-tokens">0</strong>
+</div>
+<div class="kpi-sub-row">
+<span data-i18n="未命中输入 (Uncached):">未命中输入 (Uncached):</span>
+<strong id="kpi-uncached-tokens">0</strong>
+</div>
+</div>
+</div>
+<!-- 4. Cold vs Warm -->
+<div class="card kpi-card metric-4">
+<div class="kpi-title">
+<span data-i18n="暖请求命中率">暖请求命中率</span>
+<span class="badge badge-warning kpi-caption" data-i18n="首轮与续接">首轮与续接</span>
+</div>
+<div class="kpi-value" id="kpi-warm-hit-rate">0.0%</div>
+<div class="kpi-sub">
+<div class="kpi-sub-row">
+<span data-i18n="冷启动首轮:">冷启动首轮:</span>
+<strong data-i18n="0 (命中 0%)" id="kpi-cold-starts">0 (命中 0%)</strong>
+</div>
+<div class="kpi-sub-row">
+<span data-i18n="暖会话续接:">暖会话续接:</span>
+<strong id="kpi-warm-requests">0</strong>
+</div>
+</div>
+</div>
+<!-- 5. Latency & TTFT -->
+<div class="card kpi-card metric-5">
+<div class="kpi-title">
+<span data-i18n="平均响应时间">平均响应时间</span>
+<span class="badge badge-primary kpi-caption" data-i18n="平均响应">平均响应</span>
+</div>
+<div class="kpi-value" id="kpi-avg-latency">0 ms</div>
+<div class="kpi-sub">
+<div class="kpi-sub-row">
+<span data-i18n="平均首字延迟 (TTFT):">平均首字延迟 (TTFT):</span>
+<strong id="kpi-avg-ttft">0 ms</strong>
+</div>
+<div class="kpi-sub-row">
+<span data-i18n="失败请求数:">失败请求数:</span>
+<strong id="kpi-failed-requests" style="color:var(--danger-ink)">0</strong>
+</div>
+</div>
+</div>
+</section><section aria-label="缓存趋势与未命中分析" class="chart-layout" data-i18n-attr-aria-label="缓存趋势与未命中分析"><section class="card chart-card">
+<div class="chart-header">
+<div class="chart-title">
+<span data-i18n="命中率趋势">命中率趋势</span>
+<select aria-label="选择趋势模型" data-i18n-attr-aria-label="选择趋势模型" id="chart-model-select">
+<option data-i18n="全部模型曲线 (Overall)" value="">全部模型曲线 (Overall)</option>
+</select>
+</div>
+<div class="chart-legend">
+<div class="legend-item">
+<span class="legend-color" style="background:var(--chart-line);"></span>
+<span data-i18n="Token 命中率 (%)">Token 命中率 (%)</span>
+</div>
+<div class="legend-item">
+<span class="legend-color" style="background:var(--chart-bar);"></span>
+<span data-i18n="请求量 (柱状)">请求量 (柱状)</span>
+</div>
+</div>
+</div><div class="section-description" data-i18n="观察缓存命中率与请求量的变化">观察缓存命中率与请求量的变化</div>
+<div class="chart-wrapper">
+<canvas id="trend-canvas"></canvas>
+<div class="chart-tooltip" id="chart-tooltip"></div>
+</div>
+</section><div class="card panel-card reason-card">
+<div class="diff-section-title" data-i18n="未命中分析">未命中分析</div><p class="section-description" data-i18n="从请求差异中寻找线索">从请求差异中寻找线索</p>
+<div id="miss-reasons-list" style="display:flex;flex-direction:column;gap:10px;">
+<div class="empty-state" data-i18n="暂无未命中分析">暂无未命中分析</div>
+</div>
+</div></section>
+<!-- Trend Chart -->
+<!-- Analytics Split: Model Breakdown & Miss Reasons -->
+<section class="analytics-grid" id="models">
+<!-- Model Breakdown Table -->
+<div class="card panel-card model-card">
+<div class="diff-section-title"><span data-i18n="模型分析">模型分析</span><span class="heading-note" data-i18n="点击模型以筛选">点击模型以筛选</span></div>
+<div class="table-responsive">
+<table>
+<thead>
+<tr>
+<th data-i18n="模型 (Display Model)">模型 (Display Model)</th>
+<th data-i18n="提供商">提供商</th>
+<th data-i18n="请求数">请求数</th>
+<th data-i18n="命中数">命中数</th>
+<th data-i18n="Token 命中率">Token 命中率</th>
+<th data-i18n="请求命中率">请求命中率</th>
+<th data-i18n="缓存读取">缓存读取</th>
+<th data-i18n="有效输入">有效输入</th>
+</tr>
+</thead>
+<tbody id="models-table-body">
+<tr><td class="empty-state" colspan="8" data-i18n="暂无模型数据">暂无模型数据</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Miss Reasons -->
+</section>
+<!-- Session cache drops per credential -->
+<section class="card panel-card" id="session-drops">
+<div class="diff-section-title"><span data-i18n="同会话掉缓存">同会话掉缓存</span><span class="heading-note" data-i18n="同一凭据上，距上条不到 5 分钟、上文超过 2 万 token、命中不到一半">同一凭据上，距上条不到 5 分钟、上文超过 2 万 token、命中不到一半</span></div>
+<div class="table-responsive">
+<table>
+<thead>
+<tr>
+<th data-i18n="凭据">凭据</th>
+<th data-i18n="掉缓存次数">掉缓存次数</th>
+<th data-i18n="符合条件的续接">符合条件的续接</th>
+<th data-i18n="掉缓存比例">掉缓存比例</th>
+<th data-i18n="涉及会话">涉及会话</th>
+<th data-i18n="未命中输入">未命中输入</th>
+<th data-i18n="最近一次">最近一次</th>
+<th data-i18n="换凭据续接">换凭据续接</th>
+</tr>
+</thead>
+<tbody id="session-drops-body">
+<tr><td class="empty-state" colspan="8" data-i18n="暂无掉缓存数据">暂无掉缓存数据</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<!-- Request Records Table -->
+<section class="card panel-card" id="requests">
+<div class="chart-header">
+<div class="diff-section-title"><span data-i18n="请求记录">请求记录</span><span class="heading-note" data-i18n="选择记录，比较前后轮次">选择记录，比较前后轮次</span></div>
+<div class="filter-group">
+<span data-i18n="共 0 条记录" id="records-total-hint" class="heading-note">共 0 条记录</span>
+<select aria-label="每页记录数" data-i18n-attr-aria-label="每页记录数" id="records-limit-select">
+<option data-i18n="25 条/页" value="25">25 条/页</option>
+<option data-i18n="50 条/页" selected="" value="50">50 条/页</option>
+<option data-i18n="100 条/页" value="100">100 条/页</option>
+</select>
+</div>
+</div>
+<div class="table-responsive">
+<table>
+<thead>
+<tr>
+<th data-i18n="时间">时间</th>
+<th data-i18n="状态">状态</th>
+<th data-i18n="模型">模型</th>
+<th data-i18n="会话标识">会话标识</th>
+<th data-i18n="缓存读取 / 输入">缓存读取 / 输入</th>
+<th data-i18n="响应 / 首字延迟">响应 / 首字延迟</th>
+<th data-i18n="未命中原因">未命中原因</th>
+<th data-i18n="类型">类型</th>
+<th data-i18n="操作">操作</th>
+</tr>
+</thead>
+<tbody id="records-table-body">
+<tr><td class="empty-state" colspan="9" data-i18n="暂无请求记录">暂无请求记录</td></tr>
+</tbody>
+</table>
+</div>
+<!-- Pagination -->
+<div class="pagination">
+<button class="btn ghost" data-i18n="上一页" disabled="" id="prev-page-btn">上一页</button>
+<span data-i18n="第 1 页" id="page-info">第 1 页</span>
+<button class="btn ghost" data-i18n="下一页" disabled="" id="next-page-btn">下一页</button>
+</div>
+</section>
+</main>
+<!-- Same-Session Diff Drawer -->
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<aside class="drawer" id="diff-drawer">
+<div class="drawer-header">
+<div class="drawer-title" data-i18n="会话请求对比">会话请求对比</div>
+<button class="btn ghost" data-i18n="✕ 关闭" id="drawer-close-btn">✕ 关闭</button>
+</div>
+<div class="drawer-body" id="drawer-body">
+<div class="empty-state" data-i18n="正在加载 Diff 详情...">正在加载 Diff 详情...</div>
+</div>
+</aside>
+<!-- Settings & Retention Modal -->
+<div class="modal-backdrop" id="settings-modal-backdrop">
+<div class="modal">
+<div class="modal-title" data-i18n="设置与数据保留">设置与数据保留</div>
+<div class="form-group">
+<label data-i18n="保留天数 (retention_days，0 表示永久保留):">保留天数 (retention_days，0 表示永久保留):</label>
+<input id="setting-retention-days" min="0" type="number" value="14"/>
+</div>
+<div class="form-group">
+<label data-i18n="最大磁盘占用上限 (max_disk_mb，MB):">最大磁盘占用上限 (max_disk_mb，MB):</label>
+<input id="setting-max-disk-mb" min="10" type="number" value="200"/>
+</div>
+<div class="form-group">
+<label data-i18n="最大消息哈希截断数 (max_message_hashes):">最大消息哈希截断数 (max_message_hashes):</label>
+<input id="setting-max-message-hashes" min="16" max="8192" type="number" value="512"/>
+</div>
+<div style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px;">
+<div data-i18n="数据清理操作" class="cleanup-title">数据清理操作</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<button class="btn ghost" id="disable-cache">停用缓存追踪</button>
+<button class="btn ghost" data-i18n="🧹 清理过期数据" id="purge-expired-btn">🧹 清理过期数据</button>
+<button class="btn ghost danger" id="purge-all-btn">清空缓存明细</button>
+</div>
+</div>
+<div class="modal-actions">
+<button class="btn ghost" data-i18n="取消" id="settings-cancel-btn">取消</button>
+<button class="btn" data-i18n="保存配置" id="settings-save-btn">保存配置</button>
+</div>
+</div>
+</div>
+<!-- Toast Container -->
+<div class="toast-container" id="toast-container"></div>
+</div>

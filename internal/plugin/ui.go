@@ -15,6 +15,9 @@ var uiTemplate string
 //go:embed web/style.css
 var uiStyles string
 
+//go:embed web/controls.css
+var controlStyles string
+
 //go:embed web/theme.css
 var uiThemes string
 
@@ -44,6 +47,15 @@ var providerScript string
 
 //go:embed web/credentials.js
 var credentialScript string
+
+//go:embed web/cache.html
+var cacheTemplate string
+
+//go:embed web/cache.css
+var cacheStyles string
+
+//go:embed web/cache.js
+var cacheScript string
 
 //go:embed web/app.js
 var appScript string
@@ -81,7 +93,7 @@ var uiHTML = func() []byte {
 	variants, _ := json.Marshal(pelicanVariants)
 	pelican := strings.Replace(pelicanScript, `/*PELICAN_VARIANTS*/[]`, string(variants), 1)
 	return []byte(strings.NewReplacer(
-		"/*APP_STYLES*/", temmlStyles+"\n"+uiThemes+"\n"+uiStyles,
+		"/*APP_STYLES*/", temmlStyles+"\n"+uiThemes+"\n"+controlStyles+"\n"+uiStyles,
 		"<!--PLUGIN_VERSION-->", pluginVersion,
 		"<!--CANDY_PROMPT-->", html.EscapeString(candyPrompt),
 		"<!--DETECTOR_LICENSE-->", "<!-- LM Fingerpoint Detector\n"+fingerprint.License+"-->",
@@ -100,6 +112,8 @@ var uiHTML = func() []byte {
 		"/*FINGERPRINT_SCRIPT*/", fingerprintUI,
 		"/*WATCH_SCRIPT*/", watchScript+"\n"+observeScript,
 		"/*PELICAN_SCRIPT*/", pelican,
+		"<!--CACHE_TAB-->", "<style>"+controlStyles+"\n"+cacheStyles+"</style>"+cacheTemplate,
+		"/*CACHE_SCRIPT*/", cacheScript,
 		"/*APP_SCRIPT*/", appScript,
 	).Replace(uiTemplate))
 }()

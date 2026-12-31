@@ -6,6 +6,8 @@ const DEFAULT_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 const HIDDEN_MODEL = (id) => id.toLowerCase().includes("image");
 // Each test has a tab, a panel and controls whose IDs start with its name.
 const TESTS = ["candy", "fingerprint", "pelican", "siwc"];
+const TABS = ["candy", "fingerprint", "cache", "pelican", "siwc"];
+let cacheTab = null;
 const TEST_LABELS = { candy: "糖果测试", fingerprint: "指纹检测", pelican: "鹈鹕测试", siwc: "SIWC 检测" };
 
 let key = initialKey();
@@ -244,6 +246,7 @@ function startTest(test, body) {
 
 function showLogin(message) {
   stopPolling();
+  cacheTab?.hide();
   if (key !== null) {
     key = "";
     try { sessionStorage.removeItem(KEY_STORE); } catch (_) {}
@@ -271,6 +274,7 @@ async function start() {
   setNotice("flash", "");
   $("login").hidden = true;
   $("app").hidden = false;
+  if (!$("cache-panel").hidden) showCacheTab();
   const managementKey = key;
   await openCatalogCache(managementKey);
   if (managementKey !== key) return;
@@ -287,13 +291,20 @@ function setMasked(masked) {
     setLabel(button, masked ? "取消脱敏" : "脱敏");
   }
 }
+function showCacheTab() {
+  cacheTab ??= createCacheTab();
+  cacheTab.show();
+}
 function switchTab(name) {
-  for (const test of TESTS) {
+  for (const test of TABS) {
     const active = name === test;
     $("tab-" + test).setAttribute("aria-selected", active);
     $("tab-" + test).tabIndex = active ? 0 : -1;
     $(test + "-panel").hidden = !active;
   }
+  $("clear-all").hidden = name === "cache";
+  if (name === "cache" && !$("app").hidden) showCacheTab();
+  else cacheTab?.hide();
   hideTip();
   savePreference("tab", name);
 }
@@ -305,7 +316,26 @@ function initializeLayout() {
   $("notifications").innerHTML = ["flash", "load-error", "catalog-error", "storage-error"].map((id) => `<div id="${id}" class="global-flash" role="alert" hidden><span class="notice-symbol" aria-hidden="true"></span><span class="notice-message"></span><button class="notice-close" type="button" aria-label="隐藏提示" data-tip>${icon("x")}</button></div>`).join("");
 }
 
+function initializeFontSize() {
+  const smaller = $("font-smaller"), reset = $("font-reset"), larger = $("font-larger");
+  let percent = preference("font-size", 100);
+  function apply(value) {
+    percent = value >= 80 && value <= 150 && value % 10 === 0 ? value : 100;
+    document.documentElement.style.fontSize = percent + "%";
+    smaller.disabled = percent === 80;
+    larger.disabled = percent === 150;
+    reset.textContent = percent + "%";
+    reset.setAttribute("aria-label", `当前字号 ${percent}%，恢复默认字号`);
+    savePreference("font-size", percent);
+  }
+  smaller.onclick = () => apply(percent - 10);
+  larger.onclick = () => apply(percent + 10);
+  reset.onclick = () => apply(100);
+  apply(percent);
+}
+
 // Events and initialization.
+initializeFontSize();
 initializeLayout();
 initializeTips();
 initializeCopyButtons();
@@ -322,6 +352,7 @@ for (const id of ["flash", "load-error", "catalog-error", "storage-error"]) {
 
 $("refresh").addEventListener("click", async () => {
   if (pending) return;
+  if (!$("cache-panel").hidden) return cacheTab?.refresh();
   resetCatalogCache();
   refreshing = true;
   try {
@@ -373,17 +404,17 @@ $("login-form").addEventListener("submit", (e) => {
   start();
 });
 
-for (const name of TESTS) {
+for (const name of TABS) {
   $("tab-" + name).addEventListener("click", () => switchTab(name));
   $("tab-" + name).addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
-    const next = e.key === "Home" ? TESTS[0] : e.key === "End" ? TESTS.at(-1) : TESTS[(TESTS.indexOf(name) + (e.key === "ArrowRight" ? 1 : -1) + TESTS.length) % TESTS.length];
+    const next = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS.at(-1) : TABS[(TABS.indexOf(name) + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length];
     switchTab(next); $("tab-" + next).focus();
   });
 }
 const savedTab = preference("tab", "candy");
-switchTab(TESTS.includes(savedTab) ? savedTab : "candy");
+switchTab(TABS.includes(savedTab) ? savedTab : "candy");
 
 for (const [test, selection, submit] of [["candy", candySelected, runCandy], ["fingerprint", fingerprintSelected, runFingerprint], ["pelican", pelicanSelected, runPelican], ["siwc", siwcSelected, runSIWC]]) {
   // Each test keeps its own settings, saved by control after the control normalizes its value.

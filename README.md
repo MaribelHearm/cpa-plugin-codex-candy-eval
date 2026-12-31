@@ -1,5 +1,5 @@
 <div align="center">
-  <h1>Codex 降智测试（CLIProxyAPI 插件）</h1>
+  <h1>模型检测与缓存追踪（CLIProxyAPI 插件）</h1>
   <p>在 <a href="https://github.com/router-for-me/CLIProxyAPI">CLIProxyAPI</a> 管理面板中用<strong>糖果题</strong>、<strong>指纹检测</strong>、<strong>画鹈鹕</strong>和 <strong>SIWC 检测</strong>测试 Codex 凭证。</p>
   <p>
     <a href="https://github.com/haowang02/cpa-plugin-codex-candy-eval/releases/latest"><img src="https://img.shields.io/github/v/release/haowang02/cpa-plugin-codex-candy-eval?label=release" alt="Latest release"></a>
@@ -9,6 +9,8 @@
   </p>
 </div>
 <img src="docs/images/example.png" alt="example" width="100%" />
+
+在「模型检测与缓存追踪」顶部用「字号 − / ＋」调节五个页签的文字大小（80%–150%），点百分比恢复 100%。字号保存在当前浏览器，切换页签或刷新后沿用。手机上可以在表格内左右滑动查看完整记录。
 
 ## 安装
 
@@ -60,6 +62,26 @@ plugins:
 ### 指纹检测
 
 选择模型，点击凭证旁的「测试」，或勾选凭证批量测试。插件从参考库的 36 道数字挑战中随机抽取 3 道，与参考库中的模型比对，显示最接近的模型、家族及归因概率。测试 gpt-6.1-sol 时命中 gpt-6-astra/6.1-sol，测试 deepseek-flash 时命中 deepseek-v4.1-flash-1017，均视为一致。展开凭证可查看历史记录和详情。
+
+### 缓存追踪（CPA RPC schema 10）
+
+使用一个 `cpa-codex-candy-eval` 插件、一个管理入口。新安装时点「缓存追踪 → 开启缓存追踪」。该页展示全网关的用量、命中趋势、未命中原因、模型和凭据统计、同会话掉缓存、请求查询与前缀 Diff。默认只统计主调用；可另选内部子调用、压缩或非生成请求。长会话表中的「缓存 Diff」打开同一笔记录。缓存明细到期后，长会话指标仍可独立查询。
+
+从独立版迁移前，备份配置和两个数据目录。移出独立版 `cpa-cache-tracker` 动态库，把原 `plugins.configs.cpa-cache-tracker` 下的 `trace_enabled`、`retention_days`、`max_disk_mb`、`max_message_hashes` 和 `data_dir` 移到 `plugins.configs.cpa-codex-candy-eval`，保留原巡检设置，增加 `cache_enabled: true`。删除旧配置块后再加载，避免两个写入者。`data_dir` 需使用可写的私有目录（0700），默认 `plugins/cache-tracker`。保留 `.aliases` 文件；原 JSONL 不改写，读取时脱敏，新记录按下游客户端隔离会话，从新段开始比对。
+
+「设置」可修改缓存明细保留天数（默认 14，0 关闭按天删除）、容量（默认 200 MiB）、摘要条数（默认 512）、停用追踪或清理缓存明细。关闭前缀追踪后缓存页仍记录用量；单独开启的长会话观测仍会在内存中比较指定目标的前缀。管理接口在 `/v0/management/plugins/cpa-codex-candy-eval/cache/` 下：`GET status`、`GET summary`、`GET records`、`GET records/diff?id=…`、`POST purge`。配置走同一插件的 `PATCH /config`。
+
+### 长会话观测（CPA RPC schema 10）
+
+在「指纹检测 → 长会话观测 → 观测设置」中选择 CPA 凭据和业务模型。可按凭据填写供应商完整分组名；切组时手动更新，不确定时留空。分组取请求拦截时的标注，不按当前设置补写。此功能不发起测试、不改请求或路由。独立指纹检测仍按自己的配置收费，面板只把同凭据、同模型前后 30 分钟的探针作为参照。
+
+默认关闭。开启后，最近 300 条带客户端和会话标识的业务用量留在内存。另勾选「保存匿名业务历史」才会将后续指标写入 `plugins/cpa-codex-candy-eval-sessions/history.db`。数据库同时保存本地随机密钥，使用 HMAC 对客户端和会话联合去标识；备份时按私有数据保护整个目录。记录包含脱敏的 CPA 凭据编号（管理面板按当前目标匹配凭据）、手动组名、模型、推理档、时间、成败、延迟、Token 和接续提示，不保存客户端或上游的 API Key、原会话 ID、正文或前缀摘要。队列满时丢弃新记录，面板显示本次运行的丢弃数和存储错误。保留 30 天、约 20 万条，先到者为准。关闭、移除目标或清空测试记录不删除已有业务历史。
+
+点击会话编号查历史，或调用管理接口 `GET /v0/management/plugins/cpa-codex-candy-eval/observations`。可传 `session`、RFC3339 的 `from`（含）和 `until`（不含）。按写入顺序倒排，每页 100 条，下一页传 `before=<next>`，`next=0` 表示结束。
+
+接续提示比较的是执行器改写前的请求前缀与上游返回的计量。单次选择编号优先，否则只接受同凭据下唯一的追踪编号或请求编号。连续请求须在 5 分钟内且前缀延长；从最近 12 轮找输入比本次缓存读取多 0–16 Token 的唯一候选。这个窗口是启发式，不代表固定偏差。失败、重试、并发、压缩、分支、前缀不完整、配置或提示变化会中断比较。重启后可查原记录，但不跨重启推断接续。不能据此确认上游账号或模型身份。
+
+缓存面板、存储、请求摘要、计量及诊断适配自 Cache Tracker，见 [MIT 许可](internal/cachetrack/LICENSE)。构建需要 CGO 和 C 编译器。
 
 ### 画鹈鹕
 

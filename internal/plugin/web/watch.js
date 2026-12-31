@@ -5,6 +5,7 @@ const watchBusy = () => watchState?.channels.some(c => c.entries.some(e => e.run
 const watchPaused = () => watchState.budget === 0 || watchState.spent >= watchState.budget;
 
 function setWatch(state) {
+  if (!state) resetArchive();
   watchState = state && Number.isInteger(state.revision) ? {
     ...state, channels: (state.channels || []).map(c => ({ ...c, entries: c.entries || [] })),
   } : null;
@@ -225,6 +226,20 @@ function initializeWatch() {
     renderObservations();
   };
   $("observe-session").onchange = renderObservations;
+  $("observe-search").onclick = () => queryArchive();
+  $("observe-next").onclick = () => queryArchive(true);
+  $("observe-reset").onclick = () => { resetArchive(); renderObservations(); };
+  $("observe-body").onclick = event => {
+    const record = event.target.closest("[data-cache-record]")?.dataset.cacheRecord;
+    if (record) {
+      switchTab("cache");
+      return cacheTab.openDiffDrawer(record);
+    }
+    const id = event.target.closest("[data-session]")?.dataset.session;
+    if (!id) return;
+    $("observe-id").value = id;
+    queryArchive();
+  };
   const dialog = $("watch-dialog");
   for (const id of ["watch-close", "watch-cancel"]) $(id).onclick = () => dialog.close();
   dialog.addEventListener("close", () => {

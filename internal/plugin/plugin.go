@@ -14,10 +14,10 @@ import (
 
 const (
 	pluginID      = "cpa-codex-candy-eval"
-	pluginVersion = "0.4.7-aletheia.9"
+	pluginVersion = "0.4.7-aletheia.13"
 	ABIVersion    = 1
 	// rpcSchemaVersion is the version of CPA's plugin RPC contract, not of the state file.
-	rpcSchemaVersion = 6
+	rpcSchemaVersion = 10
 	managementBase   = "/v0/management/plugins/" + pluginID
 	uiPath           = "/v0/resource/plugins/" + pluginID + "/ui"
 )
@@ -65,6 +65,10 @@ type managementResponse struct {
 func HandleMethod(method string, request []byte) (response []byte) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if method == "request.intercept_after" || method == "usage.handle" {
+				response = okEnvelope(struct{}{})
+				return
+			}
 			response = errorEnvelope("plugin_panic", fmt.Sprint(recovered), http.StatusInternalServerError)
 		}
 	}()
@@ -80,7 +84,11 @@ func HandleMethod(method string, request []byte) (response []byte) {
 			ConfigYAML []byte `json:"config_yaml"`
 		}
 		_ = json.Unmarshal(request, &lifecycle)
+		configureCache(lifecycle.ConfigYAML)
 		configurePatrol(lifecycle.ConfigYAML)
+		mu.Lock()
+		initJournalLocked()
+		mu.Unlock()
 		return okEnvelope(map[string]any{
 			"schema_version": rpcSchemaVersion,
 			"metadata": map[string]any{
@@ -89,9 +97,9 @@ func HandleMethod(method string, request []byte) (response []byte) {
 				"Author":           "MaribelHearm (fork of haowang02)",
 				"GitHubRepository": "https://github.com/MaribelHearm/cpa-plugin-codex-candy-eval",
 				"Logo":             "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(logoSVG)),
-				"ConfigFields":     []any{},
+				"ConfigFields":     cacheFields,
 			},
-			"capabilities": map[string]bool{"management_api": true, "usage_plugin": true},
+			"capabilities": map[string]bool{"management_api": true, "usage_plugin": true, "request_lifecycle_plugin": true, "request_interceptor": true, "request_interceptor_omit_body_before": true},
 		})
 	case "management.register":
 		registered := make([]map[string]string, len(routes))
@@ -100,7 +108,7 @@ func HandleMethod(method string, request []byte) (response []byte) {
 		}
 		return okEnvelope(map[string]any{
 			"routes":    registered,
-			"resources": []map[string]string{{"Path": uiPath, "Menu": "Codex 降智测试", "Description": "通过糖果题、指纹检测和画鹈鹕检测 CPA 凭证"}},
+			"resources": []map[string]string{{"Path": uiPath, "Menu": "模型检测与缓存追踪", "Description": "业务会话、缓存分析、模型指纹与凭证测试"}},
 		})
 	case "management.handle":
 		var req managementRequest
@@ -108,6 +116,14 @@ func HandleMethod(method string, request []byte) (response []byte) {
 			return errorEnvelope("invalid_request", err.Error(), http.StatusBadRequest)
 		}
 		return okEnvelope(handleManagement(req))
+	case "request.complete":
+		completeAttempt(request)
+		return okEnvelope(struct{}{})
+	case "request.intercept_before":
+		return okEnvelope(struct{}{})
+	case "request.intercept_after":
+		intercept(request)
+		return okEnvelope(struct{}{})
 	case "usage.handle":
 		handleUsage(request)
 		return okEnvelope(map[string]any{})
@@ -138,6 +154,12 @@ var routes = func() []route {
 	return []route{
 		{http.MethodPost, "/credentials/sync", "Sync configured credential identities", withBody(syncCredentialsResponse)},
 		{http.MethodGet, "/state", "View credentials with their test records", func(managementRequest) managementResponse { return stateResponse() }},
+		{http.MethodGet, "/cache/status", "Cache tracker status", cacheResponse},
+		{http.MethodGet, "/cache/summary", "Cache metrics and time series", cacheResponse},
+		{http.MethodGet, "/cache/records", "Cache request records", cacheResponse},
+		{http.MethodGet, "/cache/records/diff", "Compare same-session cache records", cacheResponse},
+		{http.MethodPost, "/cache/purge", "Purge cache records", cacheResponse},
+		{http.MethodGet, "/observations", "Query passive session history", historyResponse},
 		{http.MethodPost, "/watch", "Manage independent fingerprint channels", withBody(watchResponse)},
 		{http.MethodPost, "/cancel", "Stop the tests running on credentials", withBody(cancelResponse)},
 		{http.MethodDelete, "/records", "Clear the records of every test", clearRecords("all")},
@@ -184,6 +206,7 @@ func handleManagement(req managementRequest) managementResponse {
 // credentialView is a credential with the test it runs and the summaries of its records.
 type credentialView struct {
 	credential
+	CacheAlias   string              `json:"cache_alias,omitempty"`
 	Running      *progress           `json:"running,omitempty"`
 	Candies      []candyRecord       `json:"candies"`
 	Fingerprints []fingerprintRecord `json:"fingerprints"`
@@ -214,6 +237,9 @@ func stateResponse() managementResponse {
 			Pelicans:     summaries(records.Pelicans[auth.ID]),
 			SIWC:         append([]siwcRecord{}, records.SIWC[auth.ID]...),
 		}
+		if cache != nil {
+			views[i].CacheAlias = cache.alias("credential", auth.ID)
+		}
 	}
 	return jsonResponse(http.StatusOK, map[string]any{"credentials": views, "storage_error": storageError, "watch": watchViewLocked()})
 }
@@ -233,7 +259,18 @@ func Quiesce() {
 	for _, p := range running {
 		p.Cancelling = true
 	}
+	j := journal
+	journal = nil
+	attempts = nil
+	clear(chains)
+	if j != nil {
+		close(j.queue)
+	}
 	mu.Unlock()
+	configureCache(nil)
+	if j != nil {
+		<-j.done
+	}
 	tasks.Wait()
 }
 

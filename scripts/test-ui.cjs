@@ -37,7 +37,7 @@ const context = vm.createContext({
   setTimeout(callback, delay) { const id = ++timerID; noticeTimers.set(id, { callback, delay }); return id; },
   clearTimeout(id) { noticeTimers.delete(id); },
   window: { crypto: {} }, // Verify the HTTP fallback, not just SubtleCrypto.
-  document: { compatMode: 'CSS1Compat', getElementById: element, querySelectorAll: () => [], createElement: () => ({ set innerHTML(html) { this.content = { firstElementChild: fakeNode(html) }; } }) },
+  document: { compatMode: 'CSS1Compat', documentElement: {style:{}}, getElementById: element, querySelectorAll: () => [], createElement: () => ({ set innerHTML(html) { this.content = { firstElementChild: fakeNode(html) }; } }) },
   sessionStorage: { getItem: () => null },
   localStorage: {
     getItem(key) { if (storageBlocked) throw new Error('Storage unavailable'); return browserStorage.get(key) || null; },
@@ -278,7 +278,9 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   for (const id of ['watch-key','watch-busy','watch-idle','watch-traffic','watch-window']) assert(createForm.includes('id="'+id+'"'));
   assert(!createForm.includes('watch-every'));
   assert(run(`watchEntryForm({kind:'provider'}, null, true)`).includes('watch-multiplier'));
-  assert(run(`observationForm()`).includes('observe-enabled'));
+  for (const id of ['observe-enabled','observe-persist']) assert(run(`observationForm()`).includes(id));
+  assert.match(run(`observationHint({lag:2,delta:8,candidate_at:'2026-09-28T00:00:00Z'})`), /前 2 轮 · 差 8 Token/);
+  assert.equal(run(`observationHint({boundary:'multiple'})`), '多个边界吻合');
   assert(!run(`watchEntryForm(watchState.channels[0],watchState.channels[0].entries[0])`).includes('never-render'));
   run(`watchState.budget=2; renderWatch()`);
   assert(element('watch-rows').firstChild.html.includes('下次'));
@@ -296,7 +298,11 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   run('renderWatch()');
   assert(!element('observe-results').hidden && !element('observe-body').innerHTML.includes('second'));
   assert.match(element('observe-body').innerHTML, /first/);
+  run(`watchState.journal={available:true}; archivePage={next:12,samples:[{...watchState.samples[1],group:'<group>',effort:'high',boundary:'compact'}]}; renderWatch()`);
+  assert(!element('observe-next').hidden && element('observe-live').hidden);
+  assert.match(element('observe-body').innerHTML, /second.*&lt;group&gt;.*high[\s\S]*上下文压缩/);
   run('setWatch(null); renderWatch()');
+  assert.equal(run('archivePage'), null);
   assert(element('watch').hidden && element('observe-toggle').hidden && element('observe-results').hidden);
   const fingerprintRecord = {...historyRecord,id:'fingerprint',status:'completed'};
   const historyCredential = {id:'history',name:'Test',source:'auth_files',provider:'codex',candies:[historyRecord,{...historyRecord,id:'second'}],fingerprints:[fingerprintRecord,{...fingerprintRecord,id:'second'}],pelicans:[]};
@@ -315,6 +321,17 @@ const stableID = (kind, parts) => kind + ':' + crypto.createHash('sha256').updat
   const stopping = run(`renderFingerprintRow(${JSON.stringify({...historyCredential,running:{test:'fingerprint',cancelling:true,model:'test',done:2,total:3}})})`);
   assert(stopping.includes('正在停止') && /data-fingerprint-cancel="history"[^>]*disabled/.test(stopping));
   assert(!run(`renderCandyRow(${JSON.stringify({...historyCredential,id:'skipped',candies:[{...historyRecord,status:'skipped'}]})})`).includes('输入 Token'));
+  run(`savePreference('font-size', 999); initializeFontSize()`);
+  assert.equal(element('font-reset').textContent, '100%');
+  for (let i = 0; i < 5; i++) element('font-larger').onclick();
+  assert.equal(element('font-larger').disabled, true);
+  run(`initializeFontSize()`);
+  assert.equal(run('document.documentElement.style.fontSize'), '150%');
+  for (let i = 0; i < 7; i++) element('font-smaller').onclick();
+  assert.equal(element('font-smaller').disabled, true);
+  assert.equal(run(`preference('font-size', 100)`), 80);
+  element('font-reset').onclick();
+  assert.equal(run('document.documentElement.style.fontSize'), '100%');
   run(`switchTab('fingerprint')`);
   assert.equal(element('candy-panel').hidden, true);
   run(`switchTab('candy')`);

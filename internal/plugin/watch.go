@@ -132,7 +132,7 @@ func watchViewLocked() map[string]any {
 	if watch.Budget != nil {
 		budget = *watch.Budget
 	}
-	return map[string]any{"revision": watch.Revision, "budget": budget, "spent": patrol.SpentUSD, "channels": channels, "observe": watch.Observe, "samples": observations, "telegram_configured": cfg.telegramToken != "" && cfg.TelegramChatID != "", "error": watchError}
+	return map[string]any{"revision": watch.Revision, "budget": budget, "spent": patrol.SpentUSD, "channels": channels, "observe": watch.Observe, "samples": observations, "journal": journalStatusLocked(), "telegram_configured": cfg.telegramToken != "" && cfg.TelegramChatID != "", "error": watchError}
 }
 func (w *watchFile) find(cid, eid string) (*watchChannel, *watchEntry) {
 	for i := range w.Channels {
@@ -379,6 +379,16 @@ func applyWatch(r watchChange, auths []credential) managementResponse {
 	}
 	prev := watch
 	watch = next
+	if r.Action == "observe" {
+		if !watch.Observe.Enabled || prev.Observe.Persist != watch.Observe.Persist {
+			attempts = nil
+		}
+		if prev.Observe.Persist && !watch.Observe.Persist {
+			observations = nil
+		}
+		clear(chains)
+		initJournalLocked()
+	}
 	indexTrafficLocked()
 	trimObservationsLocked()
 	if r.Action == "delete_channel" || r.Action == "delete_entry" {

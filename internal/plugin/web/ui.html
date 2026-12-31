@@ -4,13 +4,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Codex 降智测试</title>
+  <title>模型检测与缓存追踪</title>
   <style>/*APP_STYLES*/</style>
 </head>
 <body>
   <main>
     <header>
-      <h1><i data-icon="candy"></i>Codex 降智测试</h1>
+      <h1><i data-icon="candy"></i>模型检测与缓存追踪</h1>
     </header>
 
     <section id="login" class="card login" hidden>
@@ -25,11 +25,18 @@
 
     <div id="app" hidden>
       <div class="page-navigation card">
-        <div class="tabs" role="tablist" aria-label="测试类型">
+        <div class="tabs" role="tablist" aria-label="检测与观测">
           <button id="tab-candy" class="tab" role="tab" aria-selected="true" aria-controls="candy-panel" type="button">糖果题</button>
           <button id="tab-fingerprint" class="tab" role="tab" aria-selected="false" aria-controls="fingerprint-panel" tabindex="-1" type="button">指纹检测</button>
+          <button id="tab-cache" class="tab" role="tab" aria-selected="false" aria-controls="cache-panel" tabindex="-1" type="button">缓存追踪</button>
           <button id="tab-pelican" class="tab" role="tab" aria-selected="false" aria-controls="pelican-panel" tabindex="-1" type="button">画鹈鹕</button>
           <button id="tab-siwc" class="tab" role="tab" aria-selected="false" aria-controls="siwc-panel" tabindex="-1" type="button">SIWC 检测</button>
+        </div>
+        <div class="font-controls" role="group" aria-label="调整字号">
+          <span>字号</span>
+          <button id="font-smaller" type="button" aria-label="缩小字号" data-tip>−</button>
+          <button id="font-reset" type="button" aria-live="polite" title="恢复默认字号">100%</button>
+          <button id="font-larger" type="button" aria-label="放大字号" data-tip>＋</button>
         </div>
         <div class="page-actions">
           <button id="clear-all" type="button" aria-label="清空全部测试记录" data-tip disabled><i data-icon="trash-2"></i></button>
@@ -96,9 +103,20 @@
               </div>
             </div>
             <div id="observe-results" class="patrol-card" hidden>
-              <label class="field"><span class="field-label">按会话筛选</span><span class="native-select"><select id="observe-session"></select></span></label>
-              <p class="meta">只读用量，普通请求没有指纹样本，模型身份未知。同期探针取关联凭据和模型前后 30 分钟内最近一次有效检测。续接命中低：同会话 5 分钟内再次请求，输入超过 2 万且缓存命中不到一半。</p>
-              <div class="patrol-table"><table><thead><tr><th>时间</th><th>会话</th><th>业务凭据 / 模型</th><th>上下文</th><th>缓存命中</th><th>首字</th><th>输出 token/s</th><th>推理 token</th><th>遥测提示</th><th>本次指纹</th><th>同期探针</th></tr></thead><tbody id="observe-body"></tbody></table></div>
+              <label class="field" id="observe-live"><span class="field-label">最近记录 · 按会话筛选</span><span class="native-select"><select id="observe-session"></select></span></label>
+              <div id="observe-archive" hidden>
+                <div class="watch-plan">
+                  <label class="field"><span class="field-label">历史会话（可点击表内编号）</span><input id="observe-id" maxlength="24" placeholder="全部会话"></label>
+                  <label class="field"><span class="field-label">起始时间（本地）</span><input type="datetime-local" id="observe-from"></label>
+                  <label class="field"><span class="field-label">截止时间（不含）</span><input type="datetime-local" id="observe-until"></label>
+                </div>
+                <button class="btn ghost" type="button" id="observe-search">查询历史</button>
+                <button class="btn ghost" type="button" id="observe-next" hidden>更早 100 条</button>
+                <button class="btn ghost" type="button" id="observe-reset" hidden>返回最近记录</button>
+                <span id="observe-message" class="meta" role="status"></span>
+              </div>
+              <p class="meta">近 12 轮中，只有一笔请求前缀吻合且输入比本次缓存读取多 0–16 个 Token，才标为接续候选。不能据此确认上游账号或模型。同期探针仅作参考，取同凭据、同模型前后 30 分钟内最近一次有效检测。</p>
+              <div class="patrol-table"><table><thead><tr><th>时间 / 结果</th><th>会话</th><th>业务凭据 / 当时分组</th><th>模型 / 推理档</th><th>输入</th><th>缓存读 / 写</th><th>命中</th><th>接续候选 / 分段原因</th><th>首字 / 总耗时</th><th>输出 / 推理</th><th>输出 token/s</th><th>本次指纹</th><th>同期探针</th></tr></thead><tbody id="observe-body"></tbody></table></div>
             </div>
           </section>
           <h2 class="watch-divider">CPA 凭证测试</h2>
@@ -118,6 +136,10 @@
           <div id="fingerprint-credentials"></div>
         </section>
         <div id="fingerprint-rows"></div>
+      </section>
+      <section id="cache-panel" role="tabpanel" aria-labelledby="tab-cache" hidden>
+        <div id="cache-workspace"></div>
+        <template id="cache-template"><!--CACHE_TAB--></template>
       </section>
       <section id="pelican-panel" role="tabpanel" aria-labelledby="tab-pelican" hidden>
         <div class="panel-intro">
@@ -201,6 +223,7 @@
   <script>/*FINGERPRINT_SCRIPT*/</script>
   <script>/*WATCH_SCRIPT*/</script>
   <script>/*PELICAN_SCRIPT*/</script>
+  <script>/*CACHE_SCRIPT*/</script>
   <script>/*APP_SCRIPT*/</script>
 </body>
 </html>
